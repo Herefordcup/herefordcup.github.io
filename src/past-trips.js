@@ -1,5 +1,5 @@
 import { loadLegacyArchive, legacyPhotoUrl } from './supabase.js?v=compact-scorecard-1';
-import { renderLegacyArchive } from './legacy.js?v=pimentel-correction-1';
+import { renderLegacyArchive } from './legacy.js?v=skills-place-archive-1';
 
 const target = {
   timeline: document.querySelector('#legacyTimeline'),

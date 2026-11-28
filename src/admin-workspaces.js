@@ -8,6 +8,9 @@ const tools = [
   ['commentary', 'Commentary', '#commentarySettingsForm'],
   ['legacy', 'Past Trips', '.legacy-workspace'],
   ['courses', 'Courses', '#courseForm'],
+  ['draft', 'Captain draft', '[data-competition-admin="draft"]'],
+  ['pairs', '2v2 Scramble', '[data-competition-admin="pairs"]'],
+  ['skills', 'Skills contests', '[data-competition-admin="skills"]'],
 ];
 
 const menus = new Map([
@@ -20,13 +23,16 @@ const menus = new Map([
   ['players', { title: 'Players & teams', items: [
     ['requests', 'Membership requests', 'Review pending players.'],
     ['roster', 'Team roster', 'Edit a player’s team, handicap or role.'],
+    ['draft', 'Captain draft', 'Set up the draft and follow the picks.'],
   ] }],
   ['rounds', { title: 'Rounds & pairings', items: [
     ['matches', 'Match plans & pairings', 'Set the format, hole ranges and opponents.'],
     ['scramble', 'Texas Scramble lineups', 'Set tee groups and shared scoring rules.'],
+    ['pairs', '2v2 Scramble', 'Play another pair for points on each nine.'],
     ['courses', 'Courses & tees', 'Manage tees, ratings and hole details.'],
   ] }],
   ['tournament', { title: 'Tournament tools', items: [
+    ['skills', 'Skills contests', 'Record distances, tiebreaks and confirmed awards.'],
     ['rules', 'Playing rules', 'Edit the rules shown to players.'],
     ['commentary', 'Match commentary', 'Manage recaps and commentary settings.'],
     ['legacy', 'Past Trips', 'Edit an edition, result or photo.'],

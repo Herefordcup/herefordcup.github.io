@@ -5,6 +5,7 @@ import { summarizeLeagueStats, summarizePlayerStats } from './stats.js';
 import { assertRoundAssignment, holeNumbersForRound, mergePersistedScores, unsavedScoreRows } from './round-entry.js?v=round-holes-1';
 import { commentaryForMatch, formatHomeDate, formatHomeDateRange, formatMatchupPlayers, orderHomeMatches } from './home.js?v=itinerary-1';
 import { renderMemberItinerary } from './member-itinerary.js?v=portal-itinerary-days-1';
+import { installCompetitionTools, readCompetitionSummary } from './competition-hub.js?v=competition-2027-1';
 import { avatarInitials, normalizeProfileInput, playerDisplayName, profileAvatarUrl, validateProfilePhoto } from './profile.js?v=player-name-1';
 import {
   assignedSegmentsForPlayer,
@@ -162,7 +163,7 @@ function formatName(value = '') {
     .replace('shamble', 'Shamble').replace('chapman', 'Chapman');
 }
 
-function showMemberView(viewName) {
+function showMemberView(viewName, revisit = false) {
   if (viewName !== 'score' && !document.querySelector('#scoreView').hidden) cardVersion++;
   document.querySelectorAll('.member-view').forEach(view => {
     view.hidden = view.dataset.view !== viewName;
@@ -172,6 +173,8 @@ function showMemberView(viewName) {
     button.classList.toggle('is-active', active);
     button.setAttribute('aria-current', active ? 'page' : 'false');
   });
+  if (viewName === 'home' && playerData?.tournament) void refreshCompetitionPoints();
+  if (revisit) void refreshVisibleTeams();
 }
 
 function renderProfileAvatar() {
@@ -216,17 +219,21 @@ function closeProfileSetup() {
   }
 }
 
+function renderHomeTeam(membership) {
+  document.querySelector('#homeTeam').textContent = membership?.team === 'cardinal' ? 'Blue' : membership?.team === 'silver' ? 'White' : 'Unassigned';
+}
+
 function renderHomeSummary() {
   const tournament = playerData.tournament;
-  const membership = playerData.memberships.find(item => item.tournaments?.id === tournament?.id)
-    ?? playerData.memberships[0];
+  const membership = playerData.players.find(row => row.user_id === session.user.id)
+    ?? playerData.memberships.find(item => item.tournaments?.id === tournament?.id && item.status === 'active');
   document.querySelector('#homeSeason').textContent = tournament?.name
     ?? `${tournament?.edition_year ?? ''} Hereford Cup`.trim();
   const statusLabels = { setup: 'Preseason', open: 'Open', live: 'Live', complete: 'Complete', archived: 'Archived' };
   document.querySelector('#homeTournamentStatus').textContent = (statusLabels[tournament?.status] ?? 'Season').toUpperCase();
   renderProfileAvatar();
   document.querySelector('#homeHandicap').textContent = playerData.profile.handicap_index ?? '—';
-  document.querySelector('#homeTeam').textContent = membership?.team === 'cardinal' ? 'Blue' : membership?.team === 'silver' ? 'White' : 'Unassigned';
+  renderHomeTeam(membership);
   document.querySelector('#homeRounds').textContent = summarizePlayerStats(playerData.statistics, session.user.id).rounds;
   const start = formatHomeDate(tournament?.starts_on, { year: 'numeric' });
   document.querySelector('#homeTournamentMeta').textContent = start
@@ -311,6 +318,35 @@ function renderRecentResults() {
   }
 }
 
+let regularCupPoints = { cardinal: 0, silver: 0 };
+let extraCupPoints;
+let pointsRequest = 0;
+
+function displayCompetitionPoints(note = '') {
+  const score = document.querySelector('#cupScorePreview');
+  const [blue, white] = score.querySelectorAll('strong');
+  const ready = extraCupPoints?.id === playerData?.tournament?.id && extraCupPoints != null;
+  blue.textContent = ready ? regularCupPoints.cardinal + extraCupPoints.blue : '—';
+  white.textContent = ready ? regularCupPoints.silver + extraCupPoints.white : '—';
+  document.querySelector('#cupPointsStatus').textContent = note;
+}
+
+async function refreshCompetitionPoints() {
+  const id = playerData?.tournament?.id;
+  if (!id) return;
+  const request = ++pointsRequest;
+  try {
+    const data = await readCompetitionSummary(await getSupabase(), id);
+    if (request !== pointsRequest || id !== playerData?.tournament?.id) return;
+    extraCupPoints = { id, ...data };
+    displayCompetitionPoints();
+  } catch {
+    if (request !== pointsRequest || id !== playerData?.tournament?.id) return;
+    extraCupPoints = null;
+    displayCompetitionPoints('Cup totals unavailable. Reopen Home to retry.');
+  }
+}
+
 function renderCup() {
   const matchList = document.querySelector('#cupMatchList');
   matchList.replaceChildren();
@@ -339,7 +375,7 @@ function renderCup() {
     matchList.append(row);
   }
 
-  const totals = playerData.segments.reduce((sum, segment) => {
+  regularCupPoints = playerData.segments.reduce((sum, segment) => {
     const points = matchPoints(
       { differential: Number(segment.differential), holesPlayed: Number(segment.holes_played) },
       segmentHoleCount({ startHole: segment.start_hole, endHole: segment.end_hole }),
@@ -349,9 +385,7 @@ function renderCup() {
     sum.silver += points.silver;
     return sum;
   }, { cardinal: 0, silver: 0 });
-  const score = document.querySelector('#cupScorePreview');
-  score.querySelectorAll('strong')[0].textContent = totals.cardinal;
-  score.querySelectorAll('strong')[1].textContent = totals.silver;
+  displayCompetitionPoints();
 }
 
 function appendStat(container, label, value) {
@@ -380,6 +414,33 @@ function renderStats() {
   appendStat(homePlayerContainer, 'OFFICIAL ROUNDS', mine.rounds);
   appendStat(homePlayerContainer, 'HOLES', mine.holes);
   appendStat(homePlayerContainer, 'BEST TO PAR', mine.bestToPar);
+}
+
+let teamRead = 0;
+function teamViewVisible() {
+  return !document.hidden && !dashboardView.hidden && (!document.querySelector('#homeView').hidden || !document.querySelector('#moreView').hidden);
+}
+
+async function refreshVisibleTeams() {
+  const snapshot = playerData, id = snapshot?.tournament?.id, userId = session?.user.id;
+  const current = () => id && userId && playerData === snapshot && snapshot.tournament?.id === id && session?.user.id === userId
+    && teamViewVisible() && snapshot.memberships.some(m => m.tournaments?.id === id && m.status === 'active');
+  if (!current()) return;
+  const request = ++teamRead;
+  try {
+    const client = await getSupabase();
+    const { data: roster, error } = await client.from('tournament_memberships')
+      .select('user_id,status,role,team,profiles!tournament_memberships_user_id_fkey(display_name,handicap_index,profile_photo_path)')
+      .eq('tournament_id', id).eq('status', 'active');
+    if (error || !Array.isArray(roster) || request !== teamRead || !current()) return;
+    const mine = roster.find(row => row.user_id === userId);
+    if (!mine) return; // The existing own-membership monitor handles loss of access.
+    renderHomeTeam(mine);
+    const previous = new Map(snapshot.players.map(row => [row.user_id, row.team]));
+    if (previous.size === roster.length && roster.every(row => previous.get(row.user_id) === row.team)) return;
+    snapshot.players = roster;
+    renderPlayers(); // Keep the signed photo URLs and all unrelated forms and scorecards.
+  } catch { /* Keep the last snapshot on transport failure; the next visit retries. */ }
 }
 
 function renderPlayers() {
@@ -1230,10 +1291,10 @@ matchSelect.addEventListener('change', () => {
 
 document.querySelector('#memberNav').addEventListener('click', event => {
   const button = event.target.closest('[data-member-view]');
-  if (button) showMemberView(button.dataset.memberView);
+  if (button) showMemberView(button.dataset.memberView, true);
 });
 document.querySelectorAll('[data-open-view]').forEach(button => {
-  button.addEventListener('click', () => showMemberView(button.dataset.openView));
+  button.addEventListener('click', () => showMemberView(button.dataset.openView, true));
 });
 
 notificationPreferencesForm.addEventListener('submit', async event => {
@@ -1580,6 +1641,12 @@ async function start() {
     populateCourses();
     selectNextPlayableAssignment();
     renderMemberHome();
+    installCompetitionTools(dashboardView, 'member', async () => {
+      const tournament = playerData.tournament;
+      const active = playerData.memberships.some(m => m.status === 'active' && m.tournaments?.id === tournament?.id);
+      if (!active || !tournament || !session) return null;
+      return { userId: session.user.id, tournament, courses: playerData.courses, client: await getSupabase() };
+    });
     setSyncStatus('Synced');
   } catch (error) {
     authView.hidden = false;
@@ -1604,6 +1671,12 @@ document.addEventListener('visibilitychange', () => {
   if (!document.hidden) refreshMembershipAccessFromLifecycle();
 });
 setInterval(refreshMembershipAccessFromLifecycle, 30000);
+
+// Reconcile only on a visit, tab return or a local pick finishing after navigation.
+// The event is a hint, never a source of player identity or team assignment.
+window.addEventListener('focus', refreshVisibleTeams);
+document.addEventListener('visibilitychange', refreshVisibleTeams);
+dashboardView.addEventListener('captain-draft:changed', refreshVisibleTeams);
 
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.getRegistrations().then(registrations => {

@@ -93,17 +93,33 @@ export function optionalNumber(value) {
   return normalized === '' ? null : Number(normalized);
 }
 
-export function tournamentCompletionReadiness({ tournament, matches = [], editions = [] }) {
+// The authenticated predicate includes global admins; neither a readable score nor an Admin page grants this role.
+export async function isEditionOrganizer(client, tournamentId) {
+  if (!tournamentId) throw new Error('No tournament selected.');
+  const { data, error } = await client.rpc('is_tournament_admin', { target_tournament_id: tournamentId });
+  if (error || typeof data !== 'boolean') throw new Error('Organizer access could not be verified.');
+  return data;
+}
+
+export function isPublishedArchive(tournament, row, expectedId, editions = []) {
+  return Boolean(tournament?.id) && Number.isInteger(tournament.edition_year) && typeof row?.id === 'string' && row.id.trim() !== '' && (!expectedId || row.id === expectedId)
+    && row.source_tournament_id === tournament.id && row.edition_year === tournament.edition_year
+    && row.status === 'completed' && row.published === true
+    && !editions.some(e => e.id === row.id && (e.edition_year !== row.edition_year || (e.source_tournament_id && e.source_tournament_id !== tournament.id)));
+}
+
+export function tournamentCompletionReadiness({ tournament, matches = [], editions = [], competition }) {
   if (!tournament) return { ready: false, text: 'Select a tournament to review completion readiness.' };
   const tournamentMatches = matches.filter(match => match.tournament_id === tournament.id);
   const edition = editions.find(item => item.edition_year === tournament.edition_year);
   if (tournament.status === 'complete') {
-    const verified = edition?.source_tournament_id === tournament.id && edition.status === 'completed';
-    return verified
+    return isPublishedArchive(tournament, edition)
       ? { ready: true, text: 'This tournament is complete. The server will verify the generated archive without changing it.' }
       : { ready: false, text: 'This completed tournament does not have a matching generated Past Trips archive. Database review is required.' };
   }
-  if (!tournamentMatches.length) return { ready: false, text: 'At least one planned match is required before completion.' };
+  if (competition?.pending_count > 0) return { ready: false, text: `${competition.pending_count} competition event(s) still need confirmed results.` };
+  if (!tournamentMatches.length && !competition?.event_count) return { ready: false, text: 'At least one planned match is required before completion.' };
+  if (!tournamentMatches.length && competition?.hasResults === false) return { ready: false, text: 'No confirmed Cup results to publish. Exhibition and cancelled contests do not create a Cup result.' };
   const unfinished = tournamentMatches.filter(match => match.status !== 'final');
   if (unfinished.length) return { ready: false, text: `${unfinished.length} of ${tournamentMatches.length} matches still need final results.` };
   if (edition) {
@@ -118,10 +134,9 @@ export function tournamentCompletionReadiness({ tournament, matches = [], editio
       || edition.score_confidence !== 'unresolved';
     if (conflictingArchive) return { ready: false, text: 'The matching Past Trips edition already contains scoring data or conflicting completion state.' };
   }
-  return {
-    ready: true,
-    text: `All ${tournamentMatches.length} matches are final. The server will verify the planned Past Trips edition before publishing.`,
-  };
+  const finished = [tournamentMatches.length && `All ${tournamentMatches.length} matches are final.`,
+    competition?.event_count && `${competition.event_count} competition events are final.`].filter(Boolean).join(' ');
+  return { ready: true, text: `${finished} The server will verify the planned Past Trips edition before publishing.` };
 }
 
 const easternFormatter = new Intl.DateTimeFormat('en-CA', {

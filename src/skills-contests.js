@@ -1,0 +1,361 @@
+// Standalone authenticated workspace. The database, not this leaderboard, settles the Cup.
+const kinds = { long_drive: 'Long Drive', cradle: 'The Cradle' };
+const stages = { qualifying: 'Qualifying', elimination: 'Elimination / knockout', final: 'Final', tiebreak: 'Tie-break / chip-off' };
+const places = ['1st', '2nd', '3rd'];
+const side = value => ({ cardinal: 'Blue', silver: 'White' })[value] || 'Unassigned';
+const hasMark = e => e.best_yards != null || e.qualifying_strokes != null;
+let instance = 0;
+const css = `
+.skills-contests{max-width:48rem;min-width:0;color:inherit;overflow-wrap:anywhere;line-height:1.45}
+.skills-contests *{box-sizing:border-box;min-width:0}.skills-contests [hidden]{display:none!important}
+.skills-contests h2,.skills-contests h3,.skills-contests h4,.skills-contests p{margin:.35rem 0 .65rem}
+.skills-contests .sk-rail,.skills-contests .sk-grid{display:grid;gap:.45rem .8rem;align-items:end}
+.skills-contests .sk-rail{grid-template-columns:minmax(0,1fr) auto}.skills-contests .sk-grid{grid-template-columns:repeat(auto-fit,minmax(min(13rem,100%),1fr))}
+.skills-contests label{display:grid;gap:.2rem;font:inherit;font-weight:600}.skills-contests input,.skills-contests select,.skills-contests textarea{display:block;width:100%;margin:0;background:#fff;color:#252525;border:1px solid #899197;border-radius:4px;padding:.45rem;font:inherit}
+.skills-contests textarea{resize:vertical}.skills-contests :is(select,input,textarea,button,summary){min-height:44px}
+.skills-contests button{border:1px solid #750014;border-radius:4px;padding:.4rem .8rem;background:#fff;color:#750014;font:inherit;font-weight:650;cursor:pointer;max-width:100%;white-space:normal}
+.skills-contests button[type=submit]{background:#750014;color:#fff}.skills-contests button:disabled{opacity:.55;cursor:default}
+.skills-contests :focus-visible{outline:2px solid currentColor;outline-offset:2px}.skills-contests details{border-top:1px solid #c8cdd0}
+.skills-contests summary{padding:.65rem .15rem;cursor:pointer;font-weight:650;line-height:1.5}.skills-contests form{display:grid;gap:.6rem;padding:.25rem .15rem .8rem}
+.skills-contests .sk-actions{display:flex;flex-wrap:wrap;gap:.5rem}.skills-contests .sk-list{max-height:17rem;overflow:auto;list-style:none;padding:0;margin:0 0 .5rem}
+.skills-contests .sk-list li{padding:.4rem .1rem;border-bottom:1px solid #e3e5e6}.skills-contests .sk-list small{display:block}.skills-contests [role=status]{min-height:1.5em}
+.skills-contests [data-skills=official]{border-inline-start:3px solid #750014;padding-inline-start:.65rem}
+`;
+function el(tag, text, cls) {
+  const node = document.createElement(tag);
+  if (text != null) node.textContent = text;
+  if (cls) node.className = cls;
+  return node;
+}
+function pick(name, choices) {
+  const control = el('select'); control.name = name;
+  for (const [value, label] of choices) { const opt = el('option', label); opt.value = value; control.append(opt); }
+  return control;
+}
+function input(name, type = 'text') { const n = el('input'); n.name = name; n.type = type; return n; }
+function note(name) { const n = el('textarea'); n.name = name; n.rows = 2; n.maxLength = 500; return n; }
+function label(text, node) { const n = el('label'); n.append(el('span', text), node); return n; }
+function button(text, type = 'button') { const b = el('button', text); b.type = type; return b; }
+function grid(...nodes) { const n = el('div', null, 'sk-grid'); n.append(...nodes); return n; }
+function details(title, child, open = false) { const n = el('details'); n.open = open; n.append(el('summary', title), child); return n; }
+function show(control, visible) { control.parentElement.hidden = !visible; control.disabled = !visible; }
+function parseDrives(text, stage) {
+  if (!text.trim()) return null;
+  const tokens = text.split(',').map(s => s.trim());
+  if (stage !== 'tiebreak' && tokens.length > 3) throw new Error('Record no more than three attempts per qualifying or knockout round. A miss counts as an attempt.');
+  if (tokens.length > 32 || tokens.some(s => !/^x$/i.test(s) && (!/^\d+(?:\.\d{1,2})?$/.test(s) || +s <= 0 || +s > 9999.99))) {
+    throw new Error('Separate attempts with commas. Enter positive yards (up to two decimals) or X for a miss; no empty attempts.');
+  }
+  return tokens.map(s => /^x$/i.test(s) ? null : Number(s));
+}
+
+function board(event) {
+  const box = el('section'); box.dataset.skills = 'board';
+  box.append(el('h4', 'Recorded results'));
+  if (!event.entries.length) box.append(el('p', 'No results entered yet.'));
+  for (const [stage, title] of Object.entries(stages)) {
+    const rows = event.entries.filter(e => e.stage === stage);
+    if (!rows.length) continue;
+    const list = el('ul', null, 'sk-list');
+    const mark = e => e.best_yards ?? e.qualifying_strokes;
+    let lastMark, rank;
+    rows.forEach((row, i) => {
+      const value = mark(row), li = el('li');
+      if (value !== lastMark) rank = i + 1;
+      lastMark = value;
+      const tied = value != null && (value === mark(rows[i - 1] || {}) || value === mark(rows[i + 1] || {}));
+      const prefix = stage === 'qualifying' && value != null ? `${tied ? 'T' : ''}${rank} · ` : '';
+      const score = row.best_yards != null ? `${row.best_yards} yd` : row.qualifying_strokes != null ? `${row.qualifying_strokes} strokes`
+        : row.drive_attempts ? (stage === 'qualifying' ? 'No qualifying distance' : 'No valid distance') : '';
+      li.append(el('strong', `${prefix}${row.display_name}${score ? ` — ${score}` : ''}`));
+      if (row.drive_attempts) li.append(el('small', `Attempts (yd): ${row.drive_attempts.map(v => v ?? 'miss').join(', ')}`));
+      if (row.result_note) li.append(el('small', row.result_note));
+      list.append(li);
+    });
+    const hint = stage === 'qualifying' ? event.kind === 'long_drive' ? ' · longest first' : ' · seven holes, lowest first' : '';
+    box.append(details(`${title}${hint} (${rows.length})`, list, stage === 'qualifying' && event.state === 'running'));
+  }
+  return box;
+}
+function official(event) {
+  const box = el('section'); box.dataset.skills = 'official';
+  box.append(el('h4', event.state === 'closed_no_points' ? 'Ended without a podium' : 'Confirmed podium'));
+  box.append(el('p', event.counts_for_cup ? 'Counts toward the Cup.' : 'Does not count toward the Cup.'));
+  if (event.podium.length) {
+    const list = el('ol', null, 'sk-list');
+    for (const p of event.podium) list.append(el('li', `${places[p.place-1]} · ${p.display_name} · ${side(p.side)} · ${p.points} Cup ${p.points===1?'point':'points'}`));
+    box.append(list);
+  }
+  box.append(el('p', `Decision: ${event.decision_note}`)); return box;
+}
+
+function entryForm(form, event, roster, submit) {
+  const stage = pick('stage', Object.entries(stages)), entrant = pick('entrant', []);
+  const drives = input('drive_attempts'); drives.placeholder = 'X, 242.5, 251'; drives.maxLength = 350;
+  const strokes = input('qualifying_strokes', 'number'); strokes.min = '7'; strokes.max = '999'; strokes.step = '1';
+  const result = note('result_note'), reason = note('change_reason');
+  const save = button('Save entry', 'submit'), remove = button('Remove this entry');
+  const drive = event.kind === 'long_drive', help = el('p');
+  const buttons = el('div', null, 'sk-actions'); buttons.append(save, remove);
+  form.append(grid(label('Stage', stage), label('Entrant', entrant)), help, label('Drive attempts (yards)', drives), label('Seven-hole stroke total', strokes),
+    label('Stage result / tie-break note', result), label('Correction reason (organizers only)', reason), buttons);
+  const existing = () => event.entries.find(e => e.player_id === entrant.value && e.stage === stage.value);
+  function updateFields() {
+    const saved = existing(), qualifying = stage.value === 'qualifying';
+    show(drives, drive); drives.required = drive && qualifying; drives.value = saved?.drive_attempts?.map(v => v ?? 'X').join(', ') ?? '';
+    show(strokes, !drive && qualifying); strokes.required = !drive && qualifying; strokes.value = saved?.qualifying_strokes ?? '';
+    result.required = !drive && !qualifying; result.value = saved?.result_note ?? '';
+    show(reason, Boolean(saved)); reason.value = ''; reason.required = Boolean(saved); remove.hidden = !saved;
+    save.disabled = !roster.some(p => p.id === entrant.value);
+    help.textContent = drive ? 'Use X for each attempt without a valid distance. Leave unknown results unentered.'
+      : qualifying ? 'Record the gross total for the seven qualifying holes, not a nine-hole score.' : 'Record the actual elimination, final or chip-off outcome.';
+  }
+  function updatePlayers() {
+    const current = entrant.value, available = roster.filter(p => stage.value === 'qualifying' || event.entries.some(e => e.player_id === p.id && e.stage === 'qualifying' && hasMark(e)));
+    const candidates = available.map(p => [p.id, `${p.name} · ${side(p.team)}`]);
+    for (const e of event.entries.filter(e => e.stage === stage.value && !available.some(p => p.id === e.player_id))) candidates.push([e.player_id, `${e.display_name} · recorded entry only`]);
+    entrant.replaceChildren(...pick('unused', [['','Choose entrant'], ...candidates]).children); entrant.required = true;
+    if (candidates.some(([id]) => id === current)) entrant.value = current;
+    updateFields();
+  }
+  stage.onchange = updatePlayers; entrant.onchange = updateFields; updatePlayers();
+  const ids = () => ({target_player_id: entrant.value, target_stage: stage.value});
+  form.onsubmit = e => { e.preventDefault(); submit('save_skills_entry', () => {
+    if (!roster.some(p => p.id === entrant.value)) throw new Error('Choose an active entrant.');
+    const attempts = drive ? parseDrives(drives.value, stage.value) : null;
+    if (drive && !attempts && (stage.value === 'qualifying' || !result.value.trim())) throw new Error('Enter attempts or a later-stage result.');
+    return {...ids(), drive_attempts: attempts, qualifying_strokes: strokes.disabled ? null : strokes.valueAsNumber,
+      result_note: result.value.trim() || null, change_reason: existing() ? reason.value.trim() : null};
+  }, 'Entry saved.'); };
+  remove.onclick = () => { if (!existing()) return; submit('remove_skills_entry', () => {
+    if (!reason.value.trim()) throw new Error('Enter a reason to remove this recorded entry.');
+    return {...ids(), change_reason: reason.value.trim()};
+  }, 'Entry removed.'); };
+}
+
+function podiumForm(form, event, roster, submit, readTeams) {
+  const qualified = new Set(event.entries.filter(e => e.stage === 'qualifying' && hasMark(e)).map(e => e.player_id));
+  const entrants = rows => rows.filter(p => qualified.has(p.id) && (p.status === undefined || p.status === 'active'));
+  let eligible = entrants(roster);
+  const choices = () => [['','Choose entrant'], ...eligible.map(p => [p.id,`${p.name} · ${side(p.team)}`])];
+  const players = places.map((_,i) => pick(`place_${i+1}`, choices()));
+  const cup = pick('cup_choice', [['','Choose whether it counts'], ['count','Counts toward the Cup'], ['no_count','Does not count · 0 / 0 / 0']]);
+  const presets = event.kind === 'cradle' ? ['1.5/1/0.5','1/0.5/0.5'] : ['1/0.5/0.5'];
+  const preset = pick('point_preset', [['','Choose an allocation'], ...presets.map(v=>[v, v.replaceAll('/',' / ')]), ['custom','Custom points']]);
+  const points = places.map((_,i) => {const n = input(`points_${i+1}`,'number'); n.min='0'; n.max='1000'; n.step='0.5'; n.required=true; return n;});
+  const reason = note('decision_note'); reason.required=true; cup.required=true;
+  const confirm = button('Confirm podium','submit'), teamStatus = el('span'), retry = button('Retry team check');
+  teamStatus.setAttribute('aria-live','polite'); retry.hidden=true;
+  const box = form.parentElement;
+  let request=0, checking=false, verified=false;
+  form.append(el('p','Select the actual finishers after qualifying and elimination play. Nothing here is chosen from the leaderboard.'),
+    grid(...players.map((p,i) => label(`${places[i]} place`,p))), grid(label('Cup treatment',cup),label('Points choice (1st / 2nd / 3rd)',preset)),
+    grid(...points.map((p,i) => label(`${places[i]} points`,p))),label('Placing / tie-break decision (visible to members)',reason),teamStatus,retry,confirm);
+  const assigned = id => eligible.some(p => p.id===id && ['cardinal','silver'].includes(p.team));
+  function restrictPlayers() {
+    const counted=cup.value==='count';
+    confirm.disabled=counted && !verified;
+    for (const p of players) {
+      p.required = true; p.disabled=confirm.disabled;
+      if (counted && verified && !assigned(p.value)) p.value='';
+      for(const opt of p.options) opt.disabled = Boolean(opt.value) && (players.some(other=>other!==p && opt.value===other.value)
+        || (counted && (!verified || !assigned(opt.value))));
+    }
+  }
+  function invalidateTeams() {
+    ++request; checking=false; verified=false; retry.hidden=true; teamStatus.textContent=''; restrictPlayers();
+  }
+  async function checkTeams() {
+    if (verified || checking || cup.value!=='count' || !box.open || !form.isConnected) return;
+    const current=++request;
+    checking=true; verified=false; restrictPlayers(); retry.hidden=true; teamStatus.textContent='Checking current teams…';
+    try {
+      const rows=await readTeams();
+      if (current!==request || !box.open || !form.isConnected) return;
+      eligible=entrants(rows);
+      // Only replace the choices. Keep still-eligible places, points and the decision as they are now.
+      for (const p of players) {
+        const selected=p.value;
+        p.replaceChildren(...pick('unused',choices()).children);
+        p.value=assigned(selected) ? selected : '';
+      }
+      verified=true; teamStatus.textContent='';
+    } catch {
+      if (current!==request || !form.isConnected) return;
+      teamStatus.textContent='Current teams could not be verified. Your decision has been kept.'; retry.hidden=false;
+    } finally { if (current===request) { checking=false; restrictPlayers(); } }
+  }
+  box.addEventListener('toggle',()=>{ if (box.open) void checkTeams(); else invalidateTeams(); });
+  retry.onclick=checkTeams;
+  function setPoints() {
+    const counted=cup.value==='count'; show(preset,counted); preset.required=counted;
+    const values=cup.value==='no_count' ? ['0','0','0'] : presets.includes(preset.value) ? preset.value.split('/') : ['','',''];
+    points.forEach((n,i)=>{n.value=values[i]; n.readOnly=!(counted && preset.value==='custom');});
+  }
+  cup.onchange=()=>{preset.value=''; setPoints(); invalidateTeams(); void checkTeams();}; preset.onchange=setPoints;
+  for(const p of players) p.onchange=restrictPlayers; setPoints(); restrictPlayers();
+  const previous=event.previous_decision;
+  if(previous?.state==='confirmed' && previous.podium?.length===3) {
+    const use=button('Use previous podium for review');
+    const summary=previous.podium.map(p=>`${places[p.place-1]}: ${p.display_name} (${p.points})`).join(' · ');
+    form.prepend(el('p',`Withdrawn decision: ${summary}. ${previous.decision_note}`),use);
+    use.onclick=()=>{
+      cup.value=previous.counts_for_cup ? 'count' : 'no_count';
+      const allocation=previous.podium.map(p=>p.points).join('/');
+      preset.value=previous.counts_for_cup ? (presets.includes(allocation) ? allocation : 'custom') : '';
+      setPoints();
+      previous.podium.forEach((p,i)=>{players[i].value=eligible.some(x=>x.id===p.player_id) ? p.player_id : ''; points[i].value=String(p.points);});
+      invalidateTeams(); void checkTeams(); reason.value=''; reason.focus();
+    };
+  }
+
+  form.onsubmit=e=>{e.preventDefault(); submit('confirm_skills_podium',()=>{
+    const ids=players.map(p=>p.value), counted=cup.value==='count', values=points.map(p=>p.valueAsNumber);
+    if (counted && !verified) throw new Error('Check current teams before confirming the podium.');
+    if (!cup.value || (counted && !preset.value) || values.some(v=>!Number.isFinite(v) || v<0 || v>1000 || !Number.isInteger(2*v))) throw new Error('Choose three explicit nonnegative half-point amounts.');
+    if(new Set(ids).size!==3 || ids.some(id=>!eligible.some(p=>p.id===id) || (counted && !assigned(id)))) throw new Error('Choose three distinct eligible entrants.');
+    if(!reason.value.trim()) throw new Error('Explain the placings and any tie-break decision.');
+    return {podium_players:ids, counts_for_cup:counted, place_points:values, decision_note:reason.value.trim()};
+  },'Podium confirmed.');};
+}
+
+// Verify submitted facts only at the exact acknowledged revision. If another
+// organizer has already advanced it, show that newer authoritative sheet instead.
+function matchesWrite(name, saved, fields) {
+  if (name==='save_skills_entry' || name==='remove_skills_entry') {
+    const entry=saved.entries.find(e=>e.player_id===fields.target_player_id && e.stage===fields.target_stage);
+    if(name==='remove_skills_entry') return !entry;
+    return entry && entry.qualifying_strokes===fields.qualifying_strokes && entry.result_note===fields.result_note
+      && JSON.stringify(entry.drive_attempts)===JSON.stringify(fields.drive_attempts);
+  }
+  if(name==='reopen_skills_contest') return saved.state==='running' && saved.counts_for_cup===null && !saved.podium.length;
+  if(name==='end_skills_without_points') return saved.state==='closed_no_points' && saved.counts_for_cup===false && !saved.podium.length && saved.decision_note===fields.decision_note;
+  if(name==='confirm_skills_podium') return saved.state==='confirmed' && saved.counts_for_cup===fields.counts_for_cup && saved.decision_note===fields.decision_note
+    && saved.podium.length===3 && saved.podium.every((p,i)=>p.place===i+1 && p.player_id===fields.podium_players[i] && p.points===fields.place_points[i]);
+  return false;
+}
+
+// Mount in an empty workspace, not inside another form. Return only after the
+// first scoped snapshot (or a visible error); aborted/replaced mounts cannot write.
+export async function mount(container, ctx) {
+  if (ctx.signal?.aborted) return;
+  const id=ctx.tournament?.id, group=`skills-tools-${++instance}`;
+  const shell=el('section',null,'skills-contests'), body=el('div'), content=el('div'), status=el('p');
+  const refresh=button('Refresh results'), choose=pick('contest_kind',Object.entries(kinds)), rail=el('div',null,'sk-rail');
+  rail.append(label('Contest',choose),refresh); status.setAttribute('role','status'); status.tabIndex=-1;
+  shell.append(el('style',css),el('h2','Saturday skills contests'),rail,status,body); body.append(content); container.replaceChildren(shell);
+  const owned=()=>container.contains(shell) && !ctx.signal?.aborted;
+  const visible=()=>owned() && container.isConnected && (ctx.isVisible?.() ?? true);
+  ctx.signal?.addEventListener('abort',()=>{if(container.contains(shell)) shell.remove();},{once:true});
+  let sheet, busy=false, stale=false, openTask='';
+  const editable=()=>ctx.mode==='admin' && sheet?.editable===true && Boolean(ctx.userId) && !['complete','archived'].includes(ctx.tournament?.status);
+  const roster=()=> (ctx.players || []).filter(p=>p.id && (p.status===undefined || p.status==='active'));
+  async function readPodiumTeams() {
+    const current=()=>visible() && editable() && !stale && ctx.tournament?.id===id;
+    if (!current()) throw new Error('Roster unavailable');
+    const players=await ctx.refreshPlayers(); // The hub binds this read to the mounted tournament.
+    if (!current()) throw new Error('Tournament changed');
+    return players;
+  }
+  function leftWorkspace(message) {
+    if(visible()) return false;
+    if(owned()){stale=true; content.replaceChildren(); status.textContent=message;}
+    return true;
+  }
+  function gate() {refresh.disabled=busy; choose.disabled=busy || stale; body.inert=busy || stale; shell.setAttribute('aria-busy',String(busy));}
+  async function rpc(name,args) {
+    let request=ctx.client.rpc(name,{target_tournament_id:id,...args});
+    if(name==='get_skills_contests' && ctx.signal && request.abortSignal) request=request.abortSignal(ctx.signal);
+    const {data,error}=await request; if(error) throw error; return data;
+  }
+  async function read() {
+    if(!id || !ctx.userId) throw new Error('Sign in to this tournament to view skills contests.');
+    const data=await rpc('get_skills_contests',{});
+    if(!data || data.tournament_id!==id || !Array.isArray(data.contests) || data.contests.some(e=>e.tournament_id!==id || !Object.hasOwn(kinds,e.kind)
+      || !Number.isSafeInteger(e.revision) || !Array.isArray(e.entries) || !Array.isArray(e.podium) || [...e.entries,...e.podium].some(p=>p.event_id!==e.id || p.tournament_id!==id))) {
+      throw new Error('The saved tournament results could not be verified.');
+    }
+    return data;
+  }
+  async function reload(manual=false) {
+    if(busy || !visible()) return;
+    busy=true; gate(); status.textContent='Loading results…';
+    try {
+      const [data,players]=await Promise.all([read(),manual && ctx.mode==='admin' && ctx.refreshPlayers ? ctx.refreshPlayers() : null]);
+      if(leftWorkspace('Refresh results to load this workspace.')) return;
+      if(players) ctx.players=players;
+      sheet=data; stale=false; render(); status.textContent='';
+    }
+    catch(e) {if(owned()){stale=true; sheet=null; content.replaceChildren(); status.textContent=`Results unavailable. ${e.message || 'Refresh to retry.'}`;}}
+    finally {busy=false; if(owned()) gate();}
+  }
+  async function mutate(origin,event,name,makeArgs,message) {
+    if(!visible() || busy || stale || !editable() || !content.contains(origin)) return;
+    let fields;
+    try {fields=makeArgs();} catch(e){status.textContent=e.message; return;}
+    const kind=choose.value; busy=true; gate(); status.textContent='Saving…';
+    let committed=false;
+    try {
+      const result=await rpc(name,{...(event ? {target_event_id:event.id,expected_revision:event.revision} : {}), ...fields}); committed=true;
+      if(leftWorkspace('Saved. Refresh results before editing.')) return;
+      const data=await read(); if(leftWorkspace('Saved. Refresh results before editing.')) return;
+      const saved=data.contests.find(e=>e.kind===kind);
+      if(!saved || (event ? saved.id!==event.id || result!==event.revision+1 || saved.revision<result
+        || (saved.revision===result && !matchesWrite(name,saved,fields)) : saved.id!==result)) throw new Error('Saved facts were not visible.');
+      sheet=data; stale=false; render(); status.textContent=message+(event && saved.revision>result ? ' A newer revision is shown.' : ''); status.focus({preventScroll:true});
+    } catch(e) {
+      if(!owned()) return;
+      // A connection failure can arrive after COMMIT. Never offer a blind repeat.
+      stale=committed || !e.code || !/^[0-9A-Z]{5}$/.test(e.code) || /revision changed|read-only|access required|reopen this contest/i.test(e.message || '');
+      if(stale) content.replaceChildren();
+      status.textContent=committed ? 'Saved, but readback failed. Refresh results before editing.'
+        : stale ? `${e.message || 'Save outcome unknown.'} Refresh results before editing.` : e.message;
+    } finally {busy=false; if(owned()) gate();}
+  }
+  function render() {
+    content.replaceChildren();
+    const oldKind=choose.value;
+    const options=Object.entries(kinds).filter(([k])=>editable() || sheet.contests.some(e=>e.kind===k));
+    choose.replaceChildren(...pick('unused',options).children); choose.parentElement.hidden=!options.length;
+    if(options.some(([k])=>k===oldKind)) choose.value=oldKind;
+    if(!options.length){content.append(el('p','No Saturday skills contests have started.')); return;}
+    const kind=choose.value, event=sheet.contests.find(e=>e.kind===kind);
+    content.append(el('h3',kinds[kind]), el('p',kind==='long_drive'
+      ? 'Three qualifying drives per player. The top 10 seed the knockout bracket; the top 5 reach the final. Each knockout round allows three drives. Record the results before confirming places.'
+      : 'Seven qualifying holes of the twelve, lowest total first. The top 6 advance to elimination; use a chip-off to break ties. Record the outcome before confirming places.'));
+    if(!event) {
+      content.append(el('p','Not started. No Cup points or completion requirement.'));
+      if(editable()){const start=button(`Start ${kinds[kind]}`); content.append(start); start.onclick=()=>mutate(start,null,'start_skills_contest',()=>({contest_kind:kind}),'Contest started.');}
+      return;
+    }
+    if(event.state==='running') content.append(el('p','In progress. Recorded results are provisional; no Cup points are awarded.'));
+    else content.append(official(event));
+    if(editable()) {
+      function tool(key,title,build) {
+        const f=el('form'); f.dataset.skills=key; const box=details(title,f,openTask===key); box.name=group;
+        build(f,(name,args,msg)=>{openTask=key; return mutate(f,event,name,args,msg);}); content.append(box);
+      }
+      if(event.state==='running') {
+        tool('entry','Record or correct an entry',(f,submit)=>entryForm(f,event,roster(),submit));
+        tool('podium','Confirm podium & points',(f,submit)=>podiumForm(f,event,roster(),submit,readPodiumTeams));
+        tool('end','End without a podium',(f,submit)=>{
+          const why=note('decision_note'); why.required=true;
+          f.append(el('p','Use only if no podium will be awarded. This ends the contest at 0 / 0 / 0 Cup points.'),label('Reason (visible to members)',why),button('End contest · 0 / 0 / 0','submit'));
+          f.onsubmit=e=>{e.preventDefault(); submit('end_skills_without_points',()=>({place_points:[0,0,0],decision_note:why.value.trim()}),'Contest ended without points.');};
+        });
+      } else tool('reopen','Correct a confirmed decision',(f,submit)=>{
+        const why=note('change_reason'); why.required=true;
+        f.append(el('p','Reopening withdraws any Cup points until you confirm a new podium.'),label('Correction reason (organizers only)',why),button('Reopen for correction','submit'));
+        f.onsubmit=e=>{e.preventDefault(); submit('reopen_skills_contest',()=>({change_reason:why.value.trim()}),'Reopened. Previous awards withdrawn.');};
+      });
+    }
+    content.append(board(event));
+    if(ctx.mode==='admin' && Array.isArray(event.history)) {
+      const list=el('ul',null,'sk-list'), labels={start:'Started',entry:'Entry recorded',correct_entry:'Entry corrected',remove_entry:'Entry removed',confirm:'Podium confirmed',end_no_points:'Ended without points',reopen:'Reopened'};
+      for(const a of event.history) list.append(el('li',`Revision ${a.revision} · ${labels[a.action] || 'Updated'}${a.reason ? ` — ${a.reason}` : ''}`));
+      content.append(details('Recent organizer changes',list));
+    }
+  }
+  choose.onchange=()=>{if(visible() && !busy && !stale && sheet){openTask=''; render(); status.textContent='';}};
+  refresh.onclick=()=>reload(true); await reload();
+}

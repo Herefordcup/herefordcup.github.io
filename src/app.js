@@ -1,7 +1,7 @@
 import { formatMatchStatus } from './scoring.js';
 import { formatHomeDate, formatItineraryTime, formatPublicPoints, groupPublicSchedule, hasPublishedPublicPairings } from './home.js?v=itinerary-1';
 import { loadLegacyArchive, loadPublicTournamentPreview } from './supabase.js?v=compact-scorecard-1';
-import { renderLegacyWinners } from './legacy.js?v=pimentel-correction-1';
+import { renderLegacyWinners } from './legacy.js?v=skills-place-archive-1';
 
 const previewStatus = document.querySelector('#previewStatus');
 const tournamentMeta = document.querySelector('#tournamentMeta');

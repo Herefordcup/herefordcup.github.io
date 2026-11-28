@@ -49,7 +49,10 @@ async function openPlanner(t, data = sampleData(), overrides = {}) {
   await page.route('**/*', route => {
     const { origin, pathname } = new URL(route.request().url());
     if (origin !== 'http://127.0.0.1') return route.abort();
-    if (pathname === '/src/supabase.js') return route.fulfill({ contentType: 'text/javascript', body: fakeApi });
+    if (pathname === '/src/supabase.js') return route.fulfill({ contentType: 'text/javascript', body: !overrides.completionRead ? fakeApi : fakeApi.replace(/^export const getSupabase = .*$/m, `export const getSupabase = async () => ({
+      rpc: (method,args) => window.plannerApi('completionRole',method,args),
+      from(table){return {select(){return this;},eq(key,id){this.key=key;this.id=id;return this;},maybeSingle(){return window.plannerApi('completionRead',table,this.key,this.id);}};}
+    });`) });
     if (/^\/(?:admin\.html|[\w-]+\.css|src\/[\w-]+\.js)$/.test(pathname)) return route.fulfill({ path: fileURLToPath(new URL(`.${pathname}`, root)) });
     return route.abort();
   });
@@ -305,10 +308,14 @@ test('unavailable saved players and tees remain identifiable and cannot be silen
 test('an unrelated admin refresh preserves a dirty lineup, but never preserves permission to edit after play', async t => {
   const data = sampleData();
   data.tournaments[0].status = 'complete';
-  data.legacyEditions.push({ id: 'other-archive', edition_year: 2028, venue: 'Other', source_tournament_id: 'other',
-    status: 'completed', legacy_results: [], legacy_photos: [] });
+  const archive = { id: 'other-archive', edition_year: 2028, venue: 'Other', source_tournament_id: 'other',
+    status: 'completed', published: true, legacy_results: [], legacy_photos: [] };
+  data.legacyEditions.push(archive);
   let reads = 0;
-  const page = await openPlanner(t, data, { completeTournamentArchive: () => {}, loadAdminData: () => { reads++; return data; } });
+  const page = await openPlanner(t, data, { completeTournamentArchive: id => { assert.equal(id, 'other'); return archive; },
+    completionRole: (method,args) => ({data: method === 'is_tournament_admin' && args.target_tournament_id === 'other'}),
+    completionRead: (table,key,id) => { assert.equal(id,'other'); assert.equal(key,table==='tournaments'?'id':'source_tournament_id');
+      return { data: table==='tournaments' ? data.tournaments[0] : archive }; }, loadAdminData: () => { reads++; return data; } });
   await page.selectOption('#texasScrambleTournament', 'cup');
   await page.selectOption(saved, 'lineup');
   await page.fill(`${form} [name=name]`, 'Unsubmitted lineup draft');
@@ -317,7 +324,7 @@ test('an unrelated admin refresh preserves a dirty lineup, but never preserves p
   const refreshFromOtherForm = async () => {
     await page.fill('#completionConfirmation', 'COMPLETE 2028 HEREFORD CUP');
     await page.click('#tournamentCompletionForm button[type=submit]');
-    await page.waitForFunction(() => !document.querySelector('#completionConfirmation').value);
+    await page.waitForFunction(() => !document.querySelector('#completionConfirmation').value && document.querySelector('#tournamentCompletionForm').getAttribute('aria-busy') !== 'true');
   };
   await refreshFromOtherForm();
   assert.equal(await page.inputValue(saved), 'lineup');

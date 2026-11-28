@@ -1,0 +1,192 @@
+import { randomBytes, randomUUID } from 'node:crypto';
+import { assertDisposableSupabaseUrl } from './safety.mjs';
+
+const uuid = value => typeof value === 'string' && /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(value);
+const eq = value => `eq.${value}`;
+const inList = ids => `in.(${ids.join(',')})`;
+function check(condition, message) {
+  // Avoid diffing rich records in a public CI failure report.
+  if (!condition) throw new Error(`Competition fixture: ${message}.`);
+}
+function one(rows, label) {
+  check(rows?.length === 1, `expected exactly one ${label}`);
+  return rows[0];
+}
+
+function localApi(origin, serviceKey, transport) {
+  // Paths are built here, never supplied by a browser. Do not follow a redirect with credentials.
+  async function request(label, path, params, { method = 'GET', body, prefer, missingOK = false } = {}) {
+    const url = new URL(path, assertDisposableSupabaseUrl(origin));
+    check(url.origin === origin, 'request must stay on the disposable API origin');
+    url.search = new URLSearchParams(params).toString();
+    const operation = `Competition fixture: ${method} ${label}`;
+    let response;
+    try {
+      response = await transport(url, {
+        method, redirect: 'error', signal: AbortSignal.timeout(15_000),
+        headers: { apikey: serviceKey, Authorization: `Bearer ${serviceKey}`,
+          ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...(prefer ? { Prefer: prefer } : {}) },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+    } catch { throw new Error(`${operation} failed.`); }
+    if (missingOK && response.status === 404) return null;
+    if (!response.ok) throw new Error(`${operation} returned HTTP ${response.status}.`);
+    try {
+      const text = await response.text();
+      return text ? JSON.parse(text) : null;
+    } catch { throw new Error(`${operation} returned unreadable data.`); }
+  }
+  return {
+    rest: (table, params, options) => request(table, `/rest/v1/${table}`, params, options),
+    createUser: body => request('disposable Auth user', '/auth/v1/admin/users', {}, { method: 'POST', body }),
+    user: (id, method) => request('disposable Auth user', `/auth/v1/admin/users/${id}`, {}, { method, missingOK: method === 'GET' }),
+  };
+}
+
+export function allowCompetitionBrowserRequest(request, webOrigin, supabaseUrl) {
+  const apiOrigin = assertDisposableSupabaseUrl(supabaseUrl);
+  check(webOrigin === 'http://127.0.0.1:4173', 'expected the disposable web origin');
+  const { origin } = new URL(request.url());
+  if (origin === apiOrigin || origin === webOrigin) return true;
+  // src/supabase.js imports the real browser SDK from esm.sh. No remote API, login or telemetry.
+  const headers = request.headers();
+  return origin === 'https://esm.sh' && request.resourceType() === 'script' && request.method() === 'GET'
+    && !headers.authorization && !headers.apikey && !headers.cookie;
+}
+
+const candidates = [
+  ['organizer', 'Competition Organizer', 0], ['blue', 'Blue Captain Nominee', 8],
+  ['white', 'White Captain Nominee', 12], ['member', 'Competition Player Three', 4], ['partner', 'Competition Player Four', 16],
+];
+
+function readbacks(rest, roots, actors) {
+  const { tournamentId, courseId, teeId } = roots;
+  const tournamentRows = (table, select = '*', order) => {
+    check(typeof table === 'string' && /^[a-z][a-z0-9_]*$/.test(table), 'invalid tournament table name');
+    return rest(table, { tournament_id: eq(tournamentId), select, ...(order ? { order } : {}) });
+  };
+  return {
+    tournamentRows,
+    tournament: async () => one(await rest('tournaments', { id: eq(tournamentId), select: '*' }), 'owned tournament'),
+    memberships: () => tournamentRows('tournament_memberships', 'tournament_id,user_id,role,team,status', 'user_id'),
+    profiles: () => rest('profiles', { id: inList(actors.map(a => a.id)), select: 'id,display_name,handicap_index,role' }),
+    playerRounds: () => rest('rounds', { user_id: inList(actors.map(a => a.id)), select: 'id,user_id,match_id' }),
+    course: async () => one(await rest('courses', { id: eq(courseId), select: '*' }), 'owned course'),
+    tee: async () => one(await rest('tees', { id: eq(teeId), course_id: eq(courseId), select: '*' }), 'owned tee'),
+    holes: () => rest('holes', { tee_id: eq(teeId), select: 'hole_number,stroke_index,par,yardage', order: 'hole_number' }),
+    matches: () => tournamentRows('matches', '*', 'id'),
+    archive: async () => {
+      const editions = await rest('legacy_editions', { source_tournament_id: eq(tournamentId), select: '*' });
+      if (!editions.length) return { edition: null, results: [] };
+      const edition = one(editions, 'generated archive');
+      return { edition, results: await rest('legacy_results', { edition_id: eq(edition.id), select: '*', order: 'sort_order,id' }) };
+    },
+  };
+}
+
+async function seed(api, owned, password) {
+  const { actors, tag, tournamentId, courseId, teeId } = owned;
+  const { rest } = api;
+  const insert = (table, body) => rest(table, {}, { method: 'POST', body });
+  for (const [key, name, handicap] of candidates) {
+    const email = `competition-${tag}-${key}@local.test`;
+    const role = key === 'organizer' ? 'admin' : 'player';
+    const user = await api.createUser({ email, password, email_confirm: true, user_metadata: { display_name: name, full_name: name } });
+    check(uuid(user?.id) && user.email === email && !actors.some(a => a.id === user.id), 'unexpected disposable Auth identity');
+    actors.push(Object.freeze({ id: user.id, name, email, handicap, role }));
+    await rest('profiles', { id: eq(user.id) }, { method: 'PATCH', body: { display_name: name, handicap_index: handicap, role } });
+  }
+  const [organizer, ...players] = actors;
+  // Only the private, standalone stack may claim the public preview. The shared
+  // landing run must not displace another smoke test's public scoreboard.
+  const starts_on=owned.archiveLane?'2027-03-18':null, ends_on=owned.archiveLane?'2027-03-21':null;
+  await insert('tournaments', { id: tournamentId, created_by: organizer.id, name: 'Competition QA 2027', slug: owned.slug,
+    edition_year: 2027, status: 'live', starts_on, ends_on });
+  owned.tournamentInserted = true;
+  const scope = { tournament_id: eq(tournamentId) };
+  // The new-tournament trigger enrolled every old profile (even the shared admin).
+  // Remove only those new memberships on this just-created tournament.
+  await rest('tournament_memberships', { ...scope, user_id: `not.${inList(actors.map(a => a.id))}` }, { method: 'DELETE' });
+  const joined = new Date().toISOString();
+  await rest('tournament_memberships', { on_conflict: 'tournament_id,user_id' }, { method: 'POST', prefer: 'resolution=merge-duplicates',
+    body: actors.map(({ id }) => ({ tournament_id: tournamentId, user_id: id, team: null, role: 'player',
+      status: id === organizer.id ? 'pending' : 'active', joined_at: id === organizer.id ? null : joined })) });
+  await insert('courses', { id: courseId, name: 'Competition QA Links', location: 'Disposable', active: true, created_by: organizer.id });
+  await insert('tees', { id: teeId, course_id: courseId, name: 'Competition QA Rated', rating_category: 'M', rating: 72, slope: 113, rating_par: 72, par: 72, yardage: 6300 });
+  await insert('holes', Array.from({ length: 18 }, (_, i) => ({ tee_id: teeId, hole_number: i + 1, stroke_index: i + 1, par: 4, yardage: 350 })));
+
+  const read = readbacks(rest, owned, actors);
+  const [tournament, course, tee, holes, memberships, profiles] = await Promise.all([
+    read.tournament(), read.course(), read.tee(), read.holes(), read.memberships(), read.profiles(),
+  ]);
+  check(tournament.id === tournamentId && tournament.slug === owned.slug && tournament.edition_year === 2027 && tournament.status === 'live'
+    && tournament.created_by === organizer.id && tournament.starts_on === starts_on && tournament.ends_on === ends_on, 'wrong tournament selected');
+  check(memberships.length === actors.length && profiles.length === actors.length && actors.every(actor =>
+    profiles.some(p => p.id === actor.id && p.role === actor.role && p.display_name === actor.name && Number(p.handicap_index) === actor.handicap)
+    && memberships.some(m => m.user_id === actor.id && m.tournament_id === tournamentId && m.team === null && m.role === 'player'
+      && m.status === (actor === organizer ? 'pending' : 'active'))), 'wrong roster or privileges');
+  check(course.active && course.created_by === organizer.id && tee.course_id === courseId && tee.rating_category === 'M'
+    && Number(tee.rating) === 72 && tee.slope === 113 && tee.rating_par === 72 && tee.par === 72 && tee.yardage === 6300
+    && holes.length === 18 && holes.every((h,i) => h.hole_number === i+1 && h.stroke_index === i+1 && h.par === 4 && h.yardage === 350), 'incomplete rated tee');
+  return { archiveLane: owned.archiveLane, organizer, players, captains: { blue: players[0], white: players[1] }, member: players[2], tournament, course, tee, read };
+}
+
+async function cleanup({ rest, user }, { actors, tournamentId, slug, courseId, teeId, archiveLane, tournamentInserted }) {
+  if (!actors.length) return;
+  const owner = eq(actors[0].id);
+  const drop = (table, params) => rest(table, params, { method: 'DELETE' });
+  const empty = async (table, params, select) => check((await rest(table, { ...params, select })).length === 0, `cleanup left ${table} rows`);
+  const root = { id: eq(tournamentId), slug: eq(slug), created_by: owner };
+  if (archiveLane) {
+    // A standalone stack owns the whole run. Never delete an immutable match,
+    // its archive or its actors. Retire only our still-selectable root on failure.
+    await rest('tournaments', { ...root, status: 'in.(setup,open,live)' }, { method: 'PATCH', body: { status: 'archived' } });
+    const rows = await rest('tournaments', { ...root, select: 'status' });
+    check((!tournamentInserted && !rows.length) || (rows.length === 1 && ['complete', 'archived'].includes(rows[0].status)), 'could not retire standalone tournament');
+    return; // supabase stop --no-backup and the volume check are mandatory in this lane.
+  }
+  await drop('tournaments', root);
+  await empty('tournaments', { id: eq(tournamentId) }, 'id');
+  await drop('courses', { id: eq(courseId), created_by: owner });
+  await empty('courses', { id: eq(courseId) }, 'id');
+  await empty('tees', { course_id: eq(courseId) }, 'id');
+  await empty('holes', { tee_id: eq(teeId) }, 'id');
+  const ids = inList(actors.map(a => a.id));
+  // Auth creation also queued requests for these new identities on other editions.
+  // These jobs lack a user FK. Remove exactly their new-member jobs, not an edition's queue.
+  const jobs = { source_type: 'eq.membership', notification_type: 'eq.new_member', source_id: ids };
+  await drop('notification_jobs', jobs);
+  await empty('notification_jobs', jobs, 'id');
+  for (const actor of actors) {
+    await user(actor.id, 'DELETE');
+    check(await user(actor.id, 'GET') === null, 'disposable Auth user survived deletion');
+  }
+  await empty('profiles', { id: ids }, 'id');
+  await empty('tournament_memberships', { user_id: ids }, 'user_id');
+}
+
+export async function withCompetitionFixture(use, env = process.env, transport) {
+  const origin = assertDisposableSupabaseUrl(env.E2E_SUPABASE_URL);
+  const { E2E_SERVICE_ROLE_KEY: serviceKey, E2E_SUPABASE_PUBLISHABLE_KEY: publishable, E2E_USER_PASSWORD: password } = env;
+  if (!serviceKey || !publishable || !(password?.length >= 16)) throw new Error('Missing disposable runner configuration.');
+  const api = localApi(origin, serviceKey, transport ?? fetch);
+  const live = await api.rest('tournaments', { select: 'status', status: 'eq.live', limit: '1' });
+  check(Array.isArray(live), 'invalid live tournament preflight');
+  if (live.length) throw new Error('Another live tournament already owns this disposable lane.');
+  const archiveLane = env.E2E_COMPETITION_ARCHIVE_LANE === '1';
+  if (archiveLane) {
+    const [profiles, tournaments] = await Promise.all(['profiles', 'tournaments'].map(table => api.rest(table, { select: 'id', limit: '1' })));
+    check([profiles, tournaments].every(rows => Array.isArray(rows) && rows.length === 0), 'archive journeys require a fresh standalone stack, not the shared smoke lane');
+    const message = 'standalone completion requires the unclaimed planned 2027 archive';
+    const editions = await api.rest('legacy_editions', { edition_year: 'eq.2027', select: '*' });
+    const edition = editions?.[0];
+    check(editions?.length === 1 && uuid(edition?.id) && edition.edition_year === 2027 && edition.status === 'planned'
+      && edition.score_confidence === 'unresolved' && ['source_tournament_id','winner_name','runner_up_name','final_score','expected_points','cardinal_total','silver_total'].every(key => edition[key] === null), message);
+    const results = await api.rest('legacy_results', { edition_id: eq(edition.id), select: 'id', limit: '1' });
+    check(Array.isArray(results) && results.length === 0, message);
+  }
+  const tag = randomBytes(10).toString('hex');
+  const owned = { tag, archiveLane, slug: `competition-qa-${tag}`, tournamentId: randomUUID(), courseId: randomUUID(), teeId: randomUUID(), actors: [] };
+  try { return await use(await seed(api, owned, password)); }
+  finally { await cleanup(api, owned); }
+}

@@ -1,0 +1,21 @@
+/* Competition workspaces share one visual language, not one long form. */
+.competition-disclosure.member-card{display:block;margin:0 0 12px;padding:0;min-width:0}
+.competition-disclosure>summary{cursor:pointer;min-height:52px;padding:13px 18px;font:700 15px/1.35 'Libre Franklin',Arial,sans-serif;color:var(--cardinal)}
+.competition-disclosure>summary small{display:block;margin:3px 0 0 17px;font-size:12px;font-weight:500;color:var(--muted)}
+.competition-disclosure[open]>summary{border-bottom:1px solid var(--line)}
+.competition-disclosure .competition-tool{padding:16px 18px}
+#scoreView:has([data-competition-member="pairs"][open])>.portal-grid{display:none}
+.competition-tool{min-width:0;max-width:100%;overflow-wrap:anywhere;line-height:1.45}
+.competition-tool :is(form,fieldset,section,div){min-width:0}
+.competition-tool fieldset{margin:12px 0;padding:12px;border:1px solid var(--line)}
+.competition-tool legend{font-weight:700}
+.competition-tool :is(button,input,select,textarea){max-width:100%;font:inherit}
+.competition-tool :is(button,select,input:not([type="checkbox"]):not([type="radio"])){min-height:44px}
+.competition-tool :is(button,select){cursor:pointer}
+.competition-tool :is(label,legend){font-size:14px}
+.competition-tool table{border-collapse:collapse;max-width:100%}
+.competition-tool :is(td,th){padding:6px;border-bottom:1px solid var(--line);text-align:left}
+.competition-tool [hidden]{display:none!important}
+.competition-tool :focus-visible,.competition-disclosure summary:focus-visible{outline:2px solid var(--cardinal);outline-offset:2px}
+#cupPointsStatus:not(:empty){display:block;font-size:12px;margin:6px 0}
+@media (max-width:600px){.competition-disclosure .competition-tool{padding:12px}.competition-tool table{display:block;overflow-x:auto}}

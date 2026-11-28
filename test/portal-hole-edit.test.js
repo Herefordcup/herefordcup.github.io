@@ -60,6 +60,10 @@ async function openPortal(t, { data = memberCard(), width = 390, archived = fals
     return { data: { id: data.tournament.id, status: data.tournament.status, legacy_editions: archived ? [{ id: 'archive' }] : [] }, error: null };
   };
   await page.exposeFunction('fixtureRead', read);
+  await page.exposeFunction('fixtureCompetition', (name, args) => {
+    assert.equal(name, 'get_competition_totals'); assert.deepEqual(args, { target_tournament_id: data.tournament.id });
+    return { data: { blue: 0, white: 0, event_count: 0, pending_count: 0 }, error: null };
+  });
   await page.exposeFunction('fixtureData', async () => { await hooks.beforeLoad?.(); return structuredClone(data); });
   await page.exposeFunction('fixtureWrite', (method, payload) => {
     calls.push([method, payload]);
@@ -76,7 +80,7 @@ async function openPortal(t, { data = memberCard(), width = 390, archived = fals
         loadOwnTournamentMemberships = async () => (await window.fixtureData()).memberships, loadPlayerData = window.fixtureData;
       export const correctHoleScore = p => window.fixtureWrite('correctHoleScore',p), correctTeamScoreEntry = p => window.fixtureWrite('correctTeamScoreEntry',p),
         generateMatchCommentary = (matchId,options) => window.fixtureWrite('generateMatchCommentary',{matchId,...options});
-      export const getSupabase = async () => ({from(table){const filters={};return {select(){return this},eq(key,value){filters[key]=value;return this},
+      export const getSupabase = async () => ({rpc:window.fixtureCompetition,from(table){const filters={};return {select(){return this},eq(key,value){filters[key]=value;return this},
         maybeSingle(){return window.fixtureRead(table,filters)},single(){return window.fixtureRead(table,filters)}}}});`);
     if (url.pathname === '/src/scorecard-hole-editor.js') {
       calls.push(['editor import', url.search]);
