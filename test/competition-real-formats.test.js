@@ -75,6 +75,11 @@ test('ending an actual skills event without Cup awards does not erase match poin
   const saved=await archive(), before=await lines();
   assert.deepEqual([saved.cardinal_total,saved.silver_total],[baseline.blue,baseline.white]);
   assert.equal(before.length,3); assert.ok(before.every(r=>r.source_segment_id && !r.source_type));
+  // Existing match-derived rows keep their published immutability contract;
+  // even a no-op update must be refused without changing their timestamps.
+  await assert.rejects(f.as(f.admin,'update public.legacy_results set cardinal_points=cardinal_points where id=$1',[before[0].id]),
+    {code:'P0001',message:'Generated Past Trips results cannot be changed or deleted'});
+  assert.deepEqual(await lines(),before);
   assert.deepEqual(await archive(),saved); assert.deepEqual(await lines(),before);
 });
 

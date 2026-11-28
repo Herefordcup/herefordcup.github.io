@@ -393,7 +393,7 @@ begin
     select pg_get_userbyid(p.proowner) from pg_catalog.pg_proc p where p.oid = 'public.complete_tournament_archive(uuid)'::regprocedure
   ) then raise exception 'Generated Past Trips provenance requires tournament completion'; end if;
   if tg_table_name = 'legacy_results' then
-    if tg_op <> 'INSERT' and old.source_id is not null then
+    if tg_op <> 'INSERT' and (old.source_id is not null or old.source_segment_id is not null) then
       raise exception 'Generated Past Trips results cannot be changed or deleted';
     end if;
     if tg_op <> 'DELETE' then

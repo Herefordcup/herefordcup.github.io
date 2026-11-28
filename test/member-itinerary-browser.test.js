@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { after, before, test } from 'node:test';
 import { chromium, expect } from '@playwright/test';
+import { selectActiveTournament } from '../src/member.js';
 
 const root = new URL('../', import.meta.url);
 const origin = 'http://127.0.0.1';
@@ -20,7 +21,7 @@ after(async () => { await browser?.close(); });
 
 // Exercise the real portal HTML, scripts, CSS and membership gate. Only the
 // transport is a fixture. No production session, data or external network.
-async function openHome(t, { width = 390, rows = events, membership = 'active', competitionProbe = false } = {}) {
+async function openHome(t, { width = 390, rows = events, membership = 'active', competitionProbe = false, archiveOnlyAdmin = false } = {}) {
   const page = await browser.newPage({ viewport: { width, height: 844 }, timezoneId: 'Asia/Tokyo', serviceWorkers: 'block' });
   t.after(() => page.close());
   const errors = [];
@@ -28,6 +29,12 @@ async function openHome(t, { width = 390, rows = events, membership = 'active', 
   const data = { tournament, memberships: [{ tournaments: tournament, status: membership, role: 'player', team: 'silver' }],
     profile: { id: 'player', role: 'player', display_name: 'Fixture Player' }, events: rows,
     assignments: [], matches: [], segments: [], rules: [], commentaries: [], statistics: [], courses: [], players: [], rounds: [], scrambleSquads: [], holeOutcomes: [] };
+  if(archiveOnlyAdmin) {
+    data.profile.role='admin';
+    data.memberships=[{tournaments:{id:'shared-2099',name:'Disposable Hereford Cup E2E',edition_year:2099,status:'open'},status:'active',role:'admin',team:'cardinal'}];
+    data.tournament=selectActiveTournament(data.memberships);
+    assert.equal(data.tournament,null); data.events=[];
+  }
   await page.route('**/*', async route => {
     const url = new URL(route.request().url());
     if (url.origin !== origin || route.request().method() !== 'GET' || !/^\/(portal\.html|[\w-]+\.css|src\/[\w-]+\.js|assets\/icon\.svg)$/.test(url.pathname)) return route.abort();
@@ -45,10 +52,21 @@ async function openHome(t, { width = 390, rows = events, membership = 'active', 
     return route.fulfill({ contentType, body: await readFile(new URL(url.pathname.slice(1), root)) });
   });
   await page.goto(`${origin}/portal.html`);
-  if (membership === 'active') await expect(page.locator('#homeScheduleTitle')).toHaveText('March 18–21, 2027 itinerary');
+  if (membership === 'active' && !archiveOnlyAdmin) await expect(page.locator('#homeScheduleTitle')).toHaveText('March 18–21, 2027 itinerary');
   t.after(() => assert.deepEqual(errors, []));
   return page;
 }
+
+test('Home shows only the current edition’s team; an organizer with a 2099-only side still has Admin access',async t=>{
+  const other=await openHome(t,{archiveOnlyAdmin:true});
+  await expect(other.locator('#syncStatus')).toContainText('Synced');
+  await expect(other.locator('#adminLink')).toBeVisible();
+  await expect(other.locator('#homeSeason')).toHaveText('Hereford Cup');
+  await expect(other.locator('#homeTeam')).toHaveText('Unassigned');
+  const active=await openHome(t);
+  await expect(active.locator('#homeTeam')).toHaveText('White');
+  await expect(active.locator('#adminLink')).toBeHidden();
+});
 
 test('the player sees one tournament day at a time, with Eastern times and all member event details', async t => {
   const page = await openHome(t);
