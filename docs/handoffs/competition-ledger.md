@@ -1,0 +1,35 @@
+# Competition ledger: standings and Past Trips
+
+Migration `046_competition_totals_archive.sql` is schema-only. It requires the four provider views from 044 (pairs) and 045 (skills); it deliberately fails transactionally if a dependency is missing. No event, match, individual round, score, award or archive is created on upgrade.
+
+## Browser contracts
+
+| RPC | Who | Result |
+| --- | --- | --- |
+| `get_public_tournament_preview()` | Anonymous or authenticated | The existing 027/040 JSON allowlist, or SQL `NULL` when no public tournament is eligible. Only `totals.blue` and `totals.white` gain confirmed extra points. An open/live edition uses the **same selected UUID** as its itinerary and matches. A setup edition still hides scoring. `totals.target` and public event/match fields are unchanged. No extra-event details or IDs are returned. |
+| `get_competition_totals(target_tournament_id uuid)` | Active member of that edition (including its organizer), or a global administrator | Exactly `{ "blue": 0, "white": 0, "event_count": 0, "pending_count": 0 }` for a valid empty edition. `blue` and `white` are numeric **extras only**; counts are nonnegative integers for started pair/skills events, not award rows. Pending means `finished = false`. Denial, missing tournament or unavailable/invalid ledger is an error, never a successful zero. |
+| `complete_tournament_archive(target_tournament_id uuid)` | That edition’s active administrator or global administrator | The `legacy_editions` row, just as before. An open/live tournament needs its planned, non-conflicting Past Trips edition. A complete tournament can replay read-only. No API accepts client totals, result rows or winners. |
+
+**UI:** Add the member RPC numbers once to existing ordinary/Texas member totals. The public RPC already includes them. For an open/live edition, a failed/unavailable readiness read is not zero: disable publication and offer a retry. Require `pending_count === 0` and all ordinary/Texas matches final. With no matches and all events settled, require a real confirmed scoring row for extra-only completion. A tied nine explicitly awarding zero to each side still qualifies. If the only events were cancelled or explicitly non-counting, there is nothing to publish. Preserve the admin replay action for an already-complete edition; the RPC checks the archive itself.
+
+## Data, locking and replay
+
+- 044/045 own confirmation, source identity, named participants, rank/nine validity and corrections. Each family supplies `*_cup_events(tournament_id, event_id, finished)` and confirmed `*_cup_rows(tournament_id, source_id, display_order, event_name, result_label, blue_points, white_points)`. One family’s typed source UUID must identify exactly one result across editions; neither editing a result nor a replay mints a new ID. Only started events belong in the events feed. The skills event feed also carries `no_cup_awards` so a deliberate no-points closure is not mistaken for an incomplete ledger. No event ID is inferred from an award label or UUID: event-to-award completeness belongs in the provider that has that relationship.
+- The two internal union views, unchecked summary and archive projection are not browser endpoints. 046 rejects incomplete/duplicate provenance, conflicting editions, unnamed rows and non-finite, negative or non-half-point extras instead of rounding or deduplicating. Confirmed rows count even if another event is pending. The separate public preview never returns the provider’s names or labels.
+- Publication uses 037/041/042’s tournament advisory transaction lock, then the tournament, matches, segments, assignments and planned edition. **All provider plan/score/confirmation/correction writers must acquire `pg_advisory_xact_lock(hashtextextended(tournament_id::text,0))` before taking row locks, and recheck tournament/archival state under that lock.** The views alone cannot serialize those writers.
+- Matches/Texas retain their existing `source_match_id` and `source_segment_id`, projected names, formats, display order and allocations. For extras the two segment fields are null. `(source_type, source_id)` is unique; `source_type` is `pair_scramble` or `skills`. `source_display_order` preserves the provider’s integer even when two rows tie. Extra cards follow the numbered matches, ordered by family, provider order and stable UUID. `event_group`/`format_label` are the full event name; `label` is the full provided result/names, without parsing or truncation. No side entry is fabricated from unstructured text. Points available are the actual two allocations added together.
+- All expected rows are materialized once, inserted and compared against the stored rows **in both directions** before the edition and tournament are published. Replays never write. They check each source’s ID, allocation, label, order, visibility and scope, as well as the edition totals, expected points and winner/tie. In both match-only and mixed editions, the only fields excluded from replay comparison are `cardinal_entry` and `silver_entry` on match segment rows (including Texas): those names are snapshots from publication, not current profile names. Pair and skills labels come from the confirmed card or podium, so their rows are compared in full. A mismatch fails even if the totals still agree. Manual history and edition stories are not rewritten.
+
+## Disposable verification
+
+```sh
+npm ci --include=dev --ignore-scripts
+node --test test/competition-ledger.test.js test/competition-ledger-archive.test.js test/competition-ledger-upgrade.test.js
+# Real Singles, Texas, pair and skills providers: rename replay and row-level drift
+node --test test/competition-real-formats.test.js
+npm test
+```
+
+The contract fixture applies actual migrations 001–042 in in-memory PGlite with the real `pgcrypto` and `btree_gist` extensions. It creates private **test-only** provider inputs in its own DB and refuses to replace an installed view. The separate upgrade test uses real provider views when 044/045 are present, never seeds/replaces them, and checks transactional dependency failure when they are absent.
+
+Tests exercise ordinary player score submissions, a Texas squad card, mixed standings, extra-only completion after a source correction, public archive readback, names longer than the old manual-label limit, ties, equal-total per-row drift, cross-edition access, organizer replay, guard failures, lock identity, and a twice-applied upgrade over a previously published 041 edition and seeded manual history. The integration release gate remains a full disposable run with actual provider confirmation/correction RPCs and concurrent transactions; a single PGlite connection proves lock identity, not contention. When assembling the release, extend `test/deployment-workflow.test.js`’s explicit migration list through 046. The isolated 046 worktree intentionally cannot pass the unchanged full-chain fixtures without 044/045. No hosted database or deployment is part of these tests.

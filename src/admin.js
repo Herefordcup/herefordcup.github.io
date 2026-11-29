@@ -1,6 +1,8 @@
 import { validateSegments } from './formats.js';
+import { installCompetitionTools, readCompetitionSummary } from './competition-hub.js?v=competition-2027-1';
+import { selectActiveTournament } from './member.js?v=member-role-1';
 import { scrambleLocalStart, scrambleLockReason } from './texas-scramble-planner.js?v=compact-scorecard-1';
-import { applyMemberCardVisibility, createMutationGate, easternDateTimeInput, easternDateTimeToIso, filterActiveMemberships, moveFocusFromFilteredCard, optionalNumber, renameMatchPlanPayload, segmentPlayerFromMembership, segmentPlayerOptions, tournamentCompletionReadiness, tournamentTeamLabel } from './admin-helpers.js?v=compact-scorecard-1';
+import { applyMemberCardVisibility, createMutationGate, easternDateTimeInput, easternDateTimeToIso, filterActiveMemberships, isEditionOrganizer, isPublishedArchive, moveFocusFromFilteredCard, optionalNumber, renameMatchPlanPayload, segmentPlayerFromMembership, segmentPlayerOptions, tournamentCompletionReadiness, tournamentTeamLabel } from './admin-helpers.js?v=competition-2027-1';
 import { summarizeLegacyLedger } from './legacy-ledger.js?v=legacy-ledger-2';
 import { deriveSegmentResult } from './match-results.js?v=compact-scorecard-1';
 import { formatMatchStatus } from './scoring.js';
@@ -345,10 +347,10 @@ let savingTexasScramble = false;
 let scrambleDraftDirty = false;
 let scrambleDraftVersion;
 let hydratedScrambleTee;
-const unverifiedScrambleIds = new Set();
+const scrambleReadbackLocks = new Map();
 
 function holdUnverifiedScramble(id) {
-  unverifiedScrambleIds.add(id);
+  scrambleReadbackLocks.set(id, 'Lineup is read-only until verified. Reload the page before editing.');
   if (![...texasScrambleSavedSession.options].some(o => o.value === id)) {
     texasScrambleSavedSession.add(new Option(texasScrambleForm.elements.name.value, id));
   }
@@ -356,8 +358,7 @@ function holdUnverifiedScramble(id) {
 }
 
 function texasScrambleLock() {
-  if (unverifiedScrambleIds.has(texasScrambleSavedSession.value)) return 'Lineup is read-only until verified. Reload the page before editing.';
-  return scrambleLockReason(adminData, texasScrambleTournament.value, texasScrambleSavedSession.value);
+  return scrambleReadbackLocks.get(texasScrambleSavedSession.value) || scrambleLockReason(adminData, texasScrambleTournament.value, texasScrambleSavedSession.value);
 }
 
 function syncTexasScrambleControls() {
@@ -543,7 +544,7 @@ async function reloadTexasScrambleData() {
   for (const key of ['scrambleSessions', 'matches', 'tournaments', 'rounds', 'legacyEditions', 'courses']) {
     adminData[key] = latest[key];
   }
-  unverifiedScrambleIds.clear();
+  scrambleReadbackLocks.clear();
 }
 
 function activateLegacyTab(tabName, { focus = false } = {}) {
@@ -1142,6 +1143,104 @@ function completionPhrase(tournament) {
   return `COMPLETE ${tournament.edition_year} HEREFORD CUP`;
 }
 
+let completionCompetition;
+const completingTournaments = new Set();
+const completionFeedback = new Map(); // Keep a late receipt or warning with its source, never the current picker.
+const unknownPublication = 'No matching publication receipt. The request may have completed. Select Refresh competition status before trying again.';
+function applyPublishedArchive(tournament, row) {
+  const source = adminData.tournaments.find(t => t.id === tournament.id);
+  if (source) source.status = 'complete';
+  const edition = adminData.legacyEditions.find(e => e.id === row.id);
+  if (edition) Object.assign(edition, row); // The receipt has no nested results/photos; preserve them until readback.
+  else adminData.legacyEditions.push(row);
+  if (texasScrambleTournament.value === tournament.id) setMessage(texasScrambleMessage, syncTexasScrambleControls());
+}
+
+// Archive replay used to refresh every open form. Preserve the selected Texas lineup's play lock without replacing other editions or drafts.
+async function refreshOpenLineupLock(tournamentId, id) {
+  const selected = () => id && !savingTexasScramble && texasScrambleTournament.value === tournamentId && texasScrambleSavedSession.value === id;
+  if (!selected()) return;
+  try {
+    const latest = await loadAdminData();
+    if (!selected()) return;
+    const matchesSelection = s => s.tournament_id === tournamentId && s.id === id;
+    const reason = scrambleLockReason(latest, tournamentId, id);
+    if (reason) scrambleReadbackLocks.set(id, reason); else scrambleReadbackLocks.delete(id);
+    adminData.scrambleSessions = [...adminData.scrambleSessions.filter(s => !matchesSelection(s)), ...latest.scrambleSessions.filter(matchesSelection)];
+    populateTexasScramblePlanner({ preserveDraft: true });
+  } catch {
+    if (selected()) { holdUnverifiedScramble(id); setMessage(texasScrambleMessage, syncTexasScrambleControls(), true); }
+  }
+}
+
+async function readCompletionBack(tournament, feedback, client) {
+  try {
+    client ??= await getSupabase();
+    const [source, edition] = await Promise.all([
+      client.from('tournaments').select('id,edition_year,status').eq('id', tournament.id).maybeSingle(),
+      client.from('legacy_editions').select('*,legacy_results(*),legacy_photos(*)').eq('source_tournament_id', tournament.id).maybeSingle(),
+    ]);
+    if (completionFeedback.get(tournament.id) !== feedback || !feedback.needsRead) return;
+    if (source.error || edition.error || source.data?.id !== tournament.id || source.data.edition_year !== tournament.edition_year) throw new Error('Unverified tournament');
+    if (source.data.status === 'complete' && isPublishedArchive(tournament, edition.data, feedback.expectedId, adminData.legacyEditions)) {
+      applyPublishedArchive(tournament, edition.data);
+      populateLegacyChoices();
+      if (legacyEditionSelect.value === edition.data.id) hydrateLegacyEdition();
+      // Publication is independently visible; only a replay receipt verifies archive integrity.
+      feedback.text = feedback.success ?? 'Past Trips publication confirmed for this tournament. You can now verify the completed archive.';
+    } else if (feedback.uncertain && !feedback.replay && ['open','live'].includes(source.data.status) && edition.data === null) {
+      feedback.text = 'No published archive was found for this open tournament. Review the results and retype the confirmation to try again.';
+    } else throw new Error('Unverified archive');
+    if (feedback.uncertain && completionTournament.value === tournament.id) completionConfirmation.value = '';
+    Object.assign(feedback, { needsRead: false, uncertain: false, warning: false });
+  } catch {
+    if (feedback.needsRead) {
+      feedback.text = feedback.success ? `${feedback.success} Archive details could not be refreshed. Select Refresh competition status to check again.` : unknownPublication;
+      feedback.warning = true;
+    }
+  }
+}
+
+function completionState(tournament, summary = completionCompetition) {
+  if (tournament) {
+    if (summary?.id !== tournament.id || summary.state === 'loading') return { ready: false, text: 'Checking organizer access and competition results…' };
+    if (summary.state === 'denied') return { ready: false, text: 'Only an administrator of this tournament can publish or verify its archive.' };
+    if (summary.state !== 'ready') return { ready: false, text: `${summary.authorized ? 'Competition results' : 'Organizer access'} could not be verified. Select Refresh competition status to retry.` };
+    if (completionFeedback.get(tournament.id)?.uncertain) return { ready: false, text: 'Publication has not been confirmed. Refresh competition status before continuing.' };
+  }
+  return tournamentCompletionReadiness({ tournament, matches: adminData.matches, editions: adminData.legacyEditions, competition: summary?.data });
+}
+
+async function refreshCompletionCompetition() {
+  const id = completionTournament.value;
+  if (!id || !adminData || adminContent.hidden) return;
+  const check = { id, state: 'loading', data: null };
+  completionCompetition = check;
+  renderTournamentCompletion();
+  try {
+    const client = await getSupabase();
+    check.authorized = await isEditionOrganizer(client, id);
+    const tournament = adminData.tournaments.find(t => t.id === id);
+    const feedback = completionFeedback.get(id);
+    if (check.authorized && feedback?.needsRead) await readCompletionBack(tournament, feedback, client);
+    if (check.authorized && tournament?.status !== 'complete') {
+      check.data = await readCompetitionSummary(client, id);
+    }
+    if (check.data?.event_count && !check.data.pending_count && !check.data.blue && !check.data.white
+        && !adminData.matches.some(match => match.tournament_id === id)) {
+      // Only a zero-point, extras-only edition is ambiguous. A real no-award
+      // tied nine has a source row; a cancelled or exhibition-only contest does not.
+      const reads = await Promise.all(['pair_scramble_cup_rows','skills_cup_rows'].map(name =>
+        client.from(name).select('source_id').eq('tournament_id', id).limit(1)));
+      if (reads.some(r => r.error || !Array.isArray(r.data))) throw new Error('Result rows unavailable.');
+      check.data.hasResults = reads.some(r => r.data.length > 0);
+    }
+    check.state = check.authorized ? 'ready' : 'denied';
+  } catch { check.state = 'unavailable'; }
+  if (completionCompetition === check && completionTournament.value === id) renderTournamentCompletion();
+  return check;
+}
+
 function renderTournamentCompletion() {
   const selectedId = completionTournament.value;
   const tournaments = adminData.tournaments.filter(tournament => ['open', 'live', 'complete'].includes(tournament.status));
@@ -1153,18 +1252,17 @@ function renderTournamentCompletion() {
     ? selectedId
     : (tournaments.find(tournament => tournament.status !== 'complete')?.id ?? tournaments[0]?.id ?? '');
   const tournament = tournaments.find(item => item.id === completionTournament.value);
-  const readiness = tournamentCompletionReadiness({
-    tournament,
-    matches: adminData.matches,
-    editions: adminData.legacyEditions,
-  });
+  const readiness = completionState(tournament);
   completionReadiness.textContent = readiness.ready && tournament
     ? `${readiness.text} Type ${completionPhrase(tournament)} exactly to continue.`
     : readiness.text;
   completionConfirmation.placeholder = tournament ? completionPhrase(tournament) : '';
   const submitButton = tournamentCompletionForm.querySelector('button[type="submit"]');
+  tournamentCompletionForm.setAttribute('aria-busy', String(completingTournaments.has(tournament?.id)));
   submitButton.textContent = tournament?.status === 'complete' ? 'Verify completed archive' : 'Complete tournament and publish Past Trips';
-  submitButton.disabled = !readiness.ready || completionConfirmation.value.trim() !== (tournament ? completionPhrase(tournament) : '');
+  submitButton.disabled = completingTournaments.has(tournament?.id) || !readiness.ready || completionConfirmation.value.trim() !== (tournament ? completionPhrase(tournament) : '');
+  const feedback = completionFeedback.get(tournament?.id);
+  setMessage(document.querySelector('#completionMessage'), feedback?.text ?? '', feedback?.warning);
 }
 
 function populateResultMatchChoices() {
@@ -1956,38 +2054,64 @@ resultFinalizationForm.addEventListener('submit', async event => {
 
 completionTournament.addEventListener('change', () => {
   completionConfirmation.value = '';
+  void refreshCompletionCompetition();
   renderTournamentCompletion();
 });
+document.querySelector('#refreshCompetitionReadiness').addEventListener('click', refreshCompletionCompetition);
+function refreshVisibleCompletion() {
+  if (!document.hidden && !adminContent.hidden && tournamentCompletionForm.checkVisibility() && !completingTournaments.has(completionTournament.value)) void refreshCompletionCompetition();
+}
+new MutationObserver(refreshVisibleCompletion).observe(adminContent, { attributes: true, attributeFilter: ['hidden','data-admin-route'] });
+document.addEventListener('visibilitychange', refreshVisibleCompletion);
+window.addEventListener('focus', refreshVisibleCompletion);
 completionConfirmation.addEventListener('input', renderTournamentCompletion);
 tournamentCompletionForm.addEventListener('submit', async event => {
   event.preventDefault();
-  const message = document.querySelector('#completionMessage');
-  const submitButton = tournamentCompletionForm.querySelector('button[type="submit"]');
   const tournament = adminData.tournaments.find(item => item.id === completionTournament.value);
+  if (!tournament || completingTournaments.has(tournament.id) || completionFeedback.get(tournament.id)?.uncertain) return;
+  const selected = () => completionTournament.value === tournament.id;
+  completingTournaments.add(tournament.id);
   try {
-    if (!tournament) throw new Error('Select a tournament first.');
-    const readiness = tournamentCompletionReadiness({
-      tournament,
-      matches: adminData.matches,
-      editions: adminData.legacyEditions,
-    });
-    if (!readiness.ready) throw new Error(readiness.text);
     const confirmation = completionConfirmation.value.trim();
     if (confirmation !== completionPhrase(tournament)) throw new Error('Type the confirmation phrase exactly.');
-    submitButton.disabled = true;
-    setMessage(message, tournament.status === 'complete' ? 'Verifying the completed archive…' : 'Completing tournament and publishing Past Trips…');
-    await completeTournamentArchive(tournament.id);
-    adminData = await loadAdminData();
-    completionConfirmation.value = '';
-    populateAdminChoices();
-    hydrateLegacyEdition();
-    setMessage(message, tournament.status === 'complete'
-      ? 'Completed tournament archive verified without changes.'
-      : 'Tournament completed and Past Trips published.');
+    const check = await refreshCompletionCompetition();
+    if (!selected() || check !== completionCompetition || completionConfirmation.value.trim() !== confirmation) throw new Error('The selected edition or confirmation changed. Review it again.');
+    const readiness = completionState(tournament);
+    if (!readiness.ready) throw new Error(readiness.text);
+    const replay = tournament.status === 'complete';
+    const lineupTournament = texasScrambleTournament.value, lineupId = texasScrambleSavedSession.value;
+    const expectedId = adminData.legacyEditions.find(e => e.edition_year === tournament.edition_year)?.id;
+    completionFeedback.set(tournament.id, { text: replay ? 'Verifying the completed archive…' : 'Completing tournament and publishing Past Trips…' });
+    renderTournamentCompletion();
+    let row;
+    try {
+      const reply = await completeTournamentArchive(tournament.id);
+      row = Array.isArray(reply) && reply.length === 1 ? reply[0] : reply;
+      if (!isPublishedArchive(tournament, row, expectedId, adminData.legacyEditions)) throw new Error('Unexpected receipt');
+    } catch (error) {
+      // Known transaction refusals are safe to retry. Network/gateway failures and unbound receipts are not.
+      if (/^(P000[12]|22\w{3}|23\w{3}|42501)$/.test(error?.code ?? '')) {
+        completionFeedback.set(tournament.id, { text: error.message, warning: true });
+        if (selected()) await refreshCompletionCompetition();
+      } else {
+        completionFeedback.set(tournament.id, { text: unknownPublication, expectedId, replay, uncertain: true, needsRead: true, warning: true });
+        if (selected()) completionConfirmation.value = '';
+      }
+      return;
+    }
+    const success = replay ? 'Completed tournament archive verified without changes.' : 'Tournament completed and Past Trips published.';
+    const feedback = { text: success, success, expectedId: row.id, needsRead: true };
+    completionFeedback.set(tournament.id, feedback);
+    if (selected()) completionConfirmation.value = '';
+    applyPublishedArchive(tournament, row);
+    renderTournamentCompletion();
+    await Promise.all([readCompletionBack(tournament, feedback), refreshOpenLineupLock(lineupTournament, lineupId)]);
   } catch (error) {
-    setMessage(message, error.message, true);
+    const feedback = completionFeedback.get(tournament.id);
+    if (feedback?.success) Object.assign(feedback, { text: `${feedback.success} ${error.message}`, warning: true });
+    else completionFeedback.set(tournament.id, { text: error.message, warning: true });
   } finally {
-    submitButton.disabled = false;
+    completingTournaments.delete(tournament.id);
     renderTournamentCompletion();
   }
 });
@@ -2328,6 +2452,14 @@ async function start() {
     openMatchPlan();
     renderCommentaryApprovals();
     adminContent.hidden = false;
+    installCompetitionTools(adminContent, 'admin', async () => {
+      const memberships = globalAdministrator
+        ? adminData.tournaments.map(tournaments => ({ status: 'active', tournaments }))
+        : playerData.memberships.filter(m => m.role === 'admin');
+      const tournament = selectActiveTournament(memberships);
+      if (!tournament || !session) return null;
+      return { userId: session.user.id, tournament, courses: playerData.courses || adminData.courses, client: await getSupabase() };
+    });
   } catch (error) {
     document.querySelector('.admin-main').querySelectorAll('form').forEach(form => { form.hidden = true; });
     setMessage(document.querySelector('#adminStatus'), error.message, true);

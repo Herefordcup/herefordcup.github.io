@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { after, before, test } from 'node:test';
 import { chromium, expect } from '@playwright/test';
+import { selectActiveTournament } from '../src/member.js';
 
 const root = new URL('../', import.meta.url);
 const origin = 'http://127.0.0.1';
@@ -20,7 +21,7 @@ after(async () => { await browser?.close(); });
 
 // Exercise the real portal HTML, scripts, CSS and membership gate. Only the
 // transport is a fixture. No production session, data or external network.
-async function openHome(t, { width = 390, rows = events, membership = 'active' } = {}) {
+async function openHome(t, { width = 390, rows = events, membership = 'active', competitionProbe = false, archiveOnlyAdmin = false } = {}) {
   const page = await browser.newPage({ viewport: { width, height: 844 }, timezoneId: 'Asia/Tokyo', serviceWorkers: 'block' });
   t.after(() => page.close());
   const errors = [];
@@ -28,23 +29,44 @@ async function openHome(t, { width = 390, rows = events, membership = 'active' }
   const data = { tournament, memberships: [{ tournaments: tournament, status: membership, role: 'player', team: 'silver' }],
     profile: { id: 'player', role: 'player', display_name: 'Fixture Player' }, events: rows,
     assignments: [], matches: [], segments: [], rules: [], commentaries: [], statistics: [], courses: [], players: [], rounds: [], scrambleSquads: [], holeOutcomes: [] };
+  if(archiveOnlyAdmin) {
+    data.profile.role='admin';
+    data.memberships=[{tournaments:{id:'shared-2099',name:'Disposable Hereford Cup E2E',edition_year:2099,status:'open'},status:'active',role:'admin',team:'cardinal'}];
+    data.tournament=selectActiveTournament(data.memberships);
+    assert.equal(data.tournament,null); data.events=[];
+  }
   await page.route('**/*', async route => {
     const url = new URL(route.request().url());
     if (url.origin !== origin || route.request().method() !== 'GET' || !/^\/(portal\.html|[\w-]+\.css|src\/[\w-]+\.js|assets\/icon\.svg)$/.test(url.pathname)) return route.abort();
     const js = body => route.fulfill({ contentType: 'text/javascript', body });
+    if (competitionProbe && ['/src/captain-draft.js', '/src/pair-scramble.js', '/src/skills-contests.js'].includes(url.pathname)) {
+      return js(`export async function mount(container, ctx) { window.mounted = [...(window.mounted || []), [${JSON.stringify(url.pathname)},ctx.mode,ctx.userId,ctx.tournament.id,ctx.isVisible()]]; const input=document.createElement('input');input.ariaLabel='Feature draft';container.replaceChildren(input); }`);
+    }
     if (url.pathname === '/src/config.js') return js("export const hasSupabaseConfig=()=>true, SUPABASE_URL=location.origin, SUPABASE_PUBLISHABLE_KEY='';");
     if (url.pathname === '/src/supabase.js' && url.search !== '?fixture-base') return js(`export * from './supabase.js?fixture-base';
       const data = ${JSON.stringify(data)};
       export const getCurrentSession = async () => ${membership === 'signed-out' ? 'null' : "({user:{id:'player'}})"}, requestTournamentMembership = async () => {},
-        loadOwnTournamentMemberships = async () => data.memberships, loadPlayerData = async () => data;`);
+        loadOwnTournamentMemberships = async () => data.memberships, loadPlayerData = async () => data;
+      export const getSupabase = async () => ({rpc:async() => ({data:{blue:1.5,white:0.5,event_count:2,pending_count:1},error:null}),from:()=>{const q={select:()=>q,eq:()=>q,order:async()=>({data:[],error:null})};return q;}});`);
     const contentType = { html: 'text/html', css: 'text/css', js: 'text/javascript', svg: 'image/svg+xml' }[url.pathname.split('.').at(-1)];
     return route.fulfill({ contentType, body: await readFile(new URL(url.pathname.slice(1), root)) });
   });
   await page.goto(`${origin}/portal.html`);
-  if (membership === 'active') await expect(page.locator('#homeScheduleTitle')).toHaveText('March 18–21, 2027 itinerary');
+  if (membership === 'active' && !archiveOnlyAdmin) await expect(page.locator('#homeScheduleTitle')).toHaveText('March 18–21, 2027 itinerary');
   t.after(() => assert.deepEqual(errors, []));
   return page;
 }
+
+test('Home shows only the current edition’s team; an organizer with a 2099-only side still has Admin access',async t=>{
+  const other=await openHome(t,{archiveOnlyAdmin:true});
+  await expect(other.locator('#syncStatus')).toContainText('Synced');
+  await expect(other.locator('#adminLink')).toBeVisible();
+  await expect(other.locator('#homeSeason')).toHaveText('Hereford Cup');
+  await expect(other.locator('#homeTeam')).toHaveText('Unassigned');
+  const active=await openHome(t);
+  await expect(active.locator('#homeTeam')).toHaveText('White');
+  await expect(active.locator('#adminLink')).toBeHidden();
+});
 
 test('the player sees one tournament day at a time, with Eastern times and all member event details', async t => {
   const page = await openHome(t);
@@ -100,6 +122,46 @@ for (const width of [320, 390, 1280]) {
     assert.ok(await notes.evaluate(el => el.scrollWidth <= el.clientWidth + 1), 'long member notes wrap, not clip or overflow');
   });
 }
+
+test('members discover competition tools from Cup and Play without lengthening Home', async t => {
+  const page = await openHome(t);
+  await expect(page.locator('#homeView [data-competition-member]')).toHaveCount(0);
+  await page.locator('#memberNav').getByRole('button', { name: 'Cup', exact: true }).click();
+  for (const name of ['Captain draft', 'Skills contests']) await expect(page.getByText(name, { exact: true })).toBeVisible({ timeout: 1000 });
+  await page.locator('#memberNav').getByRole('button', { name: 'Play', exact: true }).click();
+  await expect(page.getByText('2v2 Scramble', { exact: true })).toBeVisible();
+  await expect(page.locator('[data-competition-member="pairs"]')).not.toHaveAttribute('open', '');
+  await expect(page.locator('#matchSelect')).toBeVisible();
+});
+
+test('opening a tool supplies the authenticated member context once, keeps drafts, and includes earned contest points', async t => {
+  const page = await openHome(t, { competitionProbe: true });
+  assert.deepEqual(await page.evaluate(() => window.mounted ?? []), []);
+  await expect(page.locator('#cupScorePreview strong')).toHaveText(['1.5', '0.5'], { timeout: 1200 });
+  const view = page.locator('#memberNav');
+  await view.getByRole('button', { name: 'Cup', exact: true }).click();
+  const draft = page.locator('[data-competition-member="draft"]');
+  await draft.locator('summary').click();
+  await expect(draft.getByLabel('Feature draft')).toBeVisible({ timeout: 1200 });
+  await draft.getByLabel('Feature draft').fill('keep my selection');
+  await view.getByRole('button', { name: 'Home', exact: true }).click();
+  await view.getByRole('button', { name: 'Cup', exact: true }).click();
+  await expect(draft.getByLabel('Feature draft')).toHaveValue('keep my selection');
+  assert.deepEqual(await page.evaluate(() => window.mounted), [['/src/captain-draft.js','member','player','trip',true]]);
+});
+
+test('a pair card opens on a phone without stacking a second scorecard underneath it', async t => {
+  const page = await openHome(t, { width: 320, competitionProbe: true });
+  await page.locator('#memberNav').getByRole('button', { name: 'Play', exact: true }).click();
+  const pairs = page.locator('[data-competition-member="pairs"]');
+  await pairs.locator('summary').click();
+  await expect(page.locator('#matchSelect')).toBeHidden({ timeout: 1000 });
+  await expect(pairs.getByLabel('Feature draft')).toBeVisible();
+  const box = await pairs.locator('summary').boundingBox();
+  assert.ok(box.height >= 44 && box.x >= 0 && box.x + box.width <= 321);
+  await pairs.locator('summary').click();
+  await expect(page.locator('#matchSelect')).toBeVisible();
+});
 
 test('an unpublished itinerary keeps its empty message without empty day controls', async t => {
   const page = await openHome(t, { rows: [] });

@@ -23,7 +23,10 @@ test('controlled administrator can sign in, update disposable profile data, and 
   await expect(page.locator('#dashboardView')).toBeVisible({ timeout: 20_000 });
   await expect(page.locator('#memberNav button')).toHaveCount(5);
   await expect(page.locator('#playerIdentity')).toContainText('Disposable E2E Admin');
-  await expect(page.locator('#homeTeam')).toHaveText('Blue');
+  // This account is Blue in the 2099 archive fixture; it has no active 2027
+  // membership. Home must not import a team from another edition.
+  await expect(page.locator('#homeSeason')).toHaveText('Hereford Cup');
+  await expect(page.locator('#homeTeam')).toHaveText('Unassigned');
 
   await page.locator('#profileSetupButton').click();
   await expect(page.locator('#profileSetupDialog')).toBeVisible();
@@ -49,13 +52,17 @@ test('controlled administrator can sign in, update disposable profile data, and 
   if (!alreadyCompleted) {
     await expect(page.locator('#activeMemberCount')).toContainText('2 members');
     await expect(page.locator('#activeMembers [data-member-id]')).toHaveCount(2);
+    const roster=page.locator('#activeMembers article');
+    const teamFor=name=>roster.filter({has:page.getByText(name,{exact:true})}).getByRole('combobox',{name:'Tournament team',exact:true});
+    await expect(teamFor('Disposable E2E Admin')).toHaveValue('cardinal');
+    await expect(teamFor('Disposable E2E Opponent')).toHaveValue('silver');
   }
   await selectAdminTool(page, 'completion');
   await page.locator('#completionTournament').selectOption(tournamentId);
   if (!alreadyCompleted) {
     await expect(page.locator('#completionReadiness')).toContainText('All 1 matches are final');
   } else {
-    await expect(page.locator('#completionReadiness')).toContainText('already complete');
+    await expect(page.locator('#completionReadiness')).toContainText('This tournament is complete.');
   }
   await page.locator('#completionConfirmation').fill('COMPLETE 2099 HEREFORD CUP');
   const completionButton = page.locator('#tournamentCompletionForm button[type="submit"]');

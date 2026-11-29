@@ -73,12 +73,16 @@ async function openPlanner(t, data, api = {}) {
     // Exercise the real saveMatchPlan + loadTournamentMatchPlans, right up to their SDK calls.
     if (url.pathname === '/planner-test-sdk.js') return route.fulfill({ contentType: 'text/javascript', body: `
       export const createClient = () => ({
-        async rpc(name, { match_payload: match, segment_payload: segments }) {
+        async rpc(name, args) {
+          if (name === 'is_tournament_admin') return { data: await window.plannerTestRequest('organizerFor', args.target_tournament_id) };
           if (name !== 'save_match_plan_with_entry_modes') throw new Error('Unexpected RPC: ' + name);
+          const { match_payload: match, segment_payload: segments } = args;
           try { return { data: await window.plannerTestRequest('saveMatchPlan', { match, segments }) }; }
           catch (error) { return { error: { message: error.message } }; }
         },
         from(table) {
+          if (['tournaments','legacy_editions'].includes(table)) return { select(){return this;}, eq(key,id){this.key=key;this.id=id;return this;},
+            async maybeSingle(){return { data: await window.plannerTestRequest('completionRead',table,this.key,this.id) };} };
           if (table !== 'matches') throw new Error('Unexpected planner read: ' + table);
           return { select(fields) { this.fields = fields; return this; }, order() { return this; }, limit() { return this; },
             eq(key, value) { if (key === 'tournament_id') this.tournamentId = value; return this; },
@@ -344,8 +348,12 @@ test('refreshing the roster keeps a new draft, clears unavailable players and bi
 test('another Admin readback does not reset the tournament or course underneath a dirty ordinary plan', async t => {
   const data = fixture();
   data.tournaments.reverse();
-  data.legacyEditions.push({ id: 'archive', edition_year: 2026, source_tournament_id: 'other', status: 'completed', legacy_results: [], legacy_photos: [] });
-  const page = await openPlanner(t, data, { completeTournamentArchive: () => null });
+  const archive = { id: 'archive', edition_year: 2026, source_tournament_id: 'other', status: 'completed', published: true, legacy_results: [], legacy_photos: [] };
+  data.legacyEditions.push(archive);
+  const page = await openPlanner(t, data, { organizerFor: id => id === 'other',
+    completeTournamentArchive: id => { assert.equal(id, 'other'); return archive; },
+    completionRead: (table,key,id) => { assert.equal(id, 'other'); assert.equal(key, table === 'tournaments' ? 'id' : 'source_tournament_id');
+      return table === 'tournaments' ? data.tournaments.find(t => t.id === id) : archive; } });
   const form = page.locator('#matchPlanForm');
   await form.locator('#matchTournament').selectOption('current');
   await form.locator('#matchPlanExisting').selectOption('ordinary');

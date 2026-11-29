@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import { chromium } from '@playwright/test';
 import { buildLegacyEditionPayload, buildLegacyResultPayload } from '../src/supabase.js';
 
 const root = new URL('../', import.meta.url);
@@ -45,8 +47,8 @@ test('uploaded Past Trips photos open in an accessible full-view dialog', () => 
   assert.match(pastTripsScript, /showModal\(\)/);
   assert.match(pastTripsScript, /legacyPhotoDialog\.close\(\)/);
   assert.match(pastTripsHtml, /href="past-trips\.css\?v=legacy-scorecards-4"/);
-  assert.match(pastTripsHtml, /src="src\/past-trips\.js\?v=compact-scorecard-1"/);
-  assert.match(pastTripsScript, /from '\.\/legacy\.js\?v=pimentel-correction-1'/);
+  assert.match(pastTripsHtml, /src="src\/past-trips\.js\?v=skills-place-archive-1"/);
+  assert.match(pastTripsScript, /from '\.\/legacy\.js\?v=skills-place-archive-1'/);
 });
 
 test('legacy schema is publicly readable, admin-write-only, and seeds the known trips without fabricated winners', async () => {
@@ -213,7 +215,7 @@ test('Legacy admin renders final-score reconciliation and blocks an invalid conf
 
 test('Legacy admin cache-busts each changed browser dependency', () => {
   assert.match(adminHtml, /href="admin\.css\?v=compact-scorecard-1"/);
-  assert.match(adminHtml, /src="src\/admin\.js\?v=compact-scorecard-1"/);
+  assert.match(adminHtml, /src="src\/admin\.js\?v=competition-2027-1"/);
   assert.match(adminScript, /from '\.\/supabase\.js\?v=compact-scorecard-1'/);
   assert.match(adminScript, /from '\.\/legacy-ledger\.js\?v=legacy-ledger-2'/);
 });
@@ -233,7 +235,7 @@ test('Past Trips renders every trip with the same simple matchup and points form
     assert.doesNotMatch(legacyScript, new RegExp(`['"\\x60]${hiddenLabel}`));
   }
   assert.doesNotMatch(legacyScript, /confidenceLabel|source_notes|source_note|summarizeLegacyLedger/);
-  assert.doesNotMatch(legacyScript, /selected\.story|result\.result/);
+  assert.doesNotMatch(legacyScript, /selected\.story/);
   assert.match(legacyScript, /legacyResultText\(result, selected\.edition_year\)/);
   assert.match(legacyScript, /legacy-scorecard-empty/);
   assert.match(legacyScript, /Results not recorded/);
@@ -241,15 +243,68 @@ test('Past Trips renders every trip with the same simple matchup and points form
   assert.doesNotMatch(legacyScript, /innerHTML/);
 });
 
+test('public Past Trips shows skills places and awards without calling runners-up winners', async t => {
+  // Frozen labels and award text from the archive, not live roster/ranking data.
+  const podiums = [
+    ['Long Drive', '1st · Ada · Blue', 1, 0, 'Blue awarded points'],
+    ['Long Drive', '2nd · <em>Bea</em> · White', 0, 0.5, 'White awarded points'],
+    ['Long Drive', '3rd · Cy · Blue', 0.5, 0, 'Blue awarded points'],
+    ['The Cradle', '1st · Bea · White', 0, 1.5, 'White awarded points'],
+    ['The Cradle', '2nd · Cy · Blue', 1, 0, 'Blue awarded points'],
+    ['The Cradle', '3rd · Dee · White', 0, 0.5, 'White awarded points'],
+  ];
+  const custom = [
+    ['Invitational', '1st · Dee · White', 0, 2, 'White awarded points'],
+    ['Invitational', '2nd · Ada · Blue', 0.5, 0, 'Blue awarded points'],
+    ['Invitational', '3rd · Cy · Blue', 0, 0, 'No points awarded'],
+  ];
+  const skillsRow = ([event_group, label, cardinal_points, silver_points, result], sort_order) => ({
+    source_type: 'skills', event_group, format_label: event_group, label, cardinal_points, silver_points, result, sort_order,
+  });
+  const edition = (edition_year, legacy_results) => ({ edition_year, status: 'completed', venue: 'Fixture', legacy_results });
+  const editions = [
+    edition(2025, [{ source_type: null, event_group: 'Long Drive', cardinal_entry: 'Blue: Pimental / Troy?',
+      silver_entry: 'White: ?', cardinal_points: 1, silver_points: 0, result: 'private spreadsheet note' }]),
+    edition(2027, [...podiums.map(skillsRow), { source_type: 'pair_scramble', event_group: 'Friday pairs', label: 'Back 9',
+      cardinal_points: 0, silver_points: 1, result: 'White awarded points', sort_order: 10 }]),
+    edition(2028, custom.map(skillsRow)),
+  ];
+
+  const browser = await chromium.launch({ channel: 'chrome' });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ serviceWorkers: 'block' });
+  const origin = 'http://127.0.0.1';
+  await page.route('**/*', route => {
+    const url = new URL(route.request().url());
+    if (url.origin !== origin) return route.abort();
+    if (url.pathname === '/src/supabase.js') return route.fulfill({ contentType: 'text/javascript',
+      body: `export const loadLegacyArchive = async () => ${JSON.stringify(editions)}, legacyPhotoUrl = () => '';` });
+    if (!['/past-trips.html', '/src/past-trips.js', '/src/legacy.js', '/styles.css', '/past-trips.css', '/assets/icon.svg'].includes(url.pathname)) return route.abort();
+    return route.fulfill({ path: fileURLToPath(new URL(url.pathname.slice(1), root)) });
+  });
+  await page.goto(`${origin}/past-trips.html`);
+  const rows = page.locator('#legacyDetails .legacy-results article');
+  const cards = () => rows.evaluateAll(nodes => nodes.map(row => Array.from(row.children, field => field.textContent)));
+  const expectedCard = ([event, label, blue, white, award]) => [event, label.replaceAll(' · ', ' - '), award, `Blue ${blue} - White ${white}`];
+
+  await page.getByRole('tab', { name: /2027/ }).click();
+  assert.deepEqual(await cards(), [...podiums.map(expectedCard), ['Friday pairs', 'Back 9', 'White Team won', 'Blue 0 - White 1']]);
+  assert.equal(await rows.locator('em').count(), 0, 'display names are text, not markup');
+  await page.getByRole('tab', { name: /2028/ }).click();
+  assert.deepEqual(await cards(), custom.map(expectedCard));
+  await page.getByRole('tab', { name: /2025/ }).click();
+  assert.deepEqual(await cards(), [['Long Drive', 'Pimentel & Troy vs TBD', 'Pimentel & Troy won', 'Blue 1 - White 0']]);
+});
+
 test('Past Trips cache-busts every changed scorecard dependency', async () => {
   assert.match(pastTripsHtml, /href="past-trips\.css\?v=legacy-scorecards-4"/);
-  assert.match(pastTripsHtml, /src="src\/past-trips\.js\?v=compact-scorecard-1"/);
+  assert.match(pastTripsHtml, /src="src\/past-trips\.js\?v=skills-place-archive-1"/);
   assert.match(pastTripsScript, /from '\.\/supabase\.js\?v=compact-scorecard-1'/);
-  assert.match(pastTripsScript, /from '\.\/legacy\.js\?v=pimentel-correction-1'/);
-  assert.match(indexHtml, /src="src\/app\.js\?v=compact-scorecard-1"/);
+  assert.match(pastTripsScript, /from '\.\/legacy\.js\?v=skills-place-archive-1'/);
+  assert.match(indexHtml, /src="src\/app\.js\?v=skills-place-archive-1"/);
   assert.match(appScript, /from '\.\/supabase\.js\?v=compact-scorecard-1'/);
-  assert.match(appScript, /from '\.\/legacy\.js\?v=pimentel-correction-1'/);
-  assert.match(portalHtml, /src="src\/portal\.js\?v=portal-itinerary-days-1"/);
+  assert.match(appScript, /from '\.\/legacy\.js\?v=skills-place-archive-1'/);
+  assert.match(portalHtml, /src="src\/portal\.js\?v=competition-2027-1"/);
   const portalScript = await readFile(new URL('src/portal.js', root), 'utf8');
   assert.match(portalScript, /from '\.\/supabase\.js\?v=compact-scorecard-1'/);
   assert.match(portalScript, /from '\.\/member\.js\?v=member-role-1'/);

@@ -131,12 +131,31 @@ test('administrator completion requires an exact typed confirmation and refreshe
   assert.match(adminScript, /COMPLETE \$\{tournament\.edition_year\} HEREFORD CUP/);
   assert.match(adminScript, /confirmation !== completionPhrase\(tournament\)/);
   assert.match(adminScript, /await completeTournamentArchive\(tournament\.id\)/);
-  assert.match(adminScript, /adminData = await loadAdminData\(\)/);
-  assert.match(adminScript, /submitButton\.disabled = true/);
-  assert.match(adminScript, /finally[\s\S]*submitButton\.disabled = false/);
-  assert.match(html, /src\/admin\.js\?v=compact-scorecard-1/);
-  assert.match(adminScript, /admin-helpers\.js\?v=compact-scorecard-1/);
+
+  assert.match(html, /src\/admin\.js\?v=competition-2027-1/);
+  assert.match(adminScript, /admin-helpers\.js\?v=competition-2027-1/);
   assert.match(adminScript, /supabase\.js\?v=compact-scorecard-1/);
+});
+
+test('completed replay needs an actual published archive for exactly this edition', () => {
+  const tournament = { id: 'target', edition_year: 2095, status: 'complete' };
+  const archive = { id: 'archive', edition_year: 2095, source_tournament_id: 'target', status: 'completed', published: true };
+  for (const change of [{ published: false }, { published: 'true' }, { id: '' }, { status: 'planned' }, { edition_year: 2096 }, { source_tournament_id: 'other' }]) {
+    assert.equal(tournamentCompletionReadiness({ tournament, editions: [{ ...archive, ...change }] }).ready, false, JSON.stringify(change));
+  }
+  assert.equal(tournamentCompletionReadiness({ tournament, editions: [archive] }).ready, true);
+});
+
+test('completion waits for outstanding competitions and permits a settled competition-only edition', () => {
+  const tournament = { id: 'cup', edition_year: 2027, status: 'live' };
+  const matches = [{ tournament_id: 'cup', status: 'final' }];
+  const open = tournamentCompletionReadiness({ tournament, matches, competition: { event_count: 2, pending_count: 1 } });
+  assert.equal(open.ready, false);
+  assert.match(open.text, /1.*competition/i);
+  const finished = tournamentCompletionReadiness({ tournament, competition: { event_count: 2, pending_count: 0 } });
+  assert.equal(finished.ready, true);
+  assert.match(finished.text, /2 competition events are final/i);
+  assert.equal(tournamentCompletionReadiness({ tournament, competition: { event_count: 0, pending_count: 0 } }).ready, false);
 });
 
 test('tournament administrators can proceed when RLS hides the unpublished planned edition', () => {

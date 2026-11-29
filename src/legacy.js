@@ -119,6 +119,8 @@ export function legacyResultText(result = {}, editionYear) {
   if (!recordedNumber(result.cardinal_points) || !recordedNumber(result.silver_points)) {
     return 'Result not recorded';
   }
+  // A generated skills row records the award for one place, not a match win.
+  if (result.source_type === 'skills') return result.result || 'Result not recorded';
   if (result.cardinal_points > result.silver_points) {
     return `${normalizeLegacyEntry(result.cardinal_entry, editionYear) || 'Blue Team'} won`;
   }

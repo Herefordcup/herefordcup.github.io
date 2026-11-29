@@ -1,0 +1,30 @@
+# 2027 competition tools
+
+## Scope and release boundaries
+
+The new tools use the existing website and Supabase project. No paid integration, new service, simulator connection, mobile installation or third-party image processor is required. Installing the migrations must not create picks, matches, entries, awards, or change historical points. An organizer configures each tool in the intended tournament. The document’s sample players, scores, rooming and old lineup are not live inputs.
+
+## Navigation
+
+| Tool | Organizer | Signed-in member |
+|---|---|---|
+| Captain draft | Admin → Players & teams → Captain draft | Cup → Captain draft |
+| Pair Scramble | Admin → Rounds & pairings → 2v2 Scramble | Play → 2v2 Scramble |
+| Long drive and Cradle | Admin → Tournament tools → Skills contests | Cup → Skills contests |
+
+Opening a tool does not sign up a golfer, start a competition, or award points. The existing four-section Admin home and five-section member portal stay concise. Member and organizer routes load the same renderer with different privileges. Backend RPCs, not browser-supplied role flags or IDs, determine who can read and write. The roster is re-read for the selected tournament on tool entry.
+
+## Architecture
+
+- `src/competition-hub.js` provides explicit, versioned lazy imports, scoped roster reads and validation of `get_competition_totals(target_tournament_id)`. A failed totals read is not zero points. The member Home adds confirmed extra points to the original score, without pretending that an individual round exists for a team score or a skills result.
+- `src/admin-workspaces.js`, `src/admin.js`, `admin.html`, `src/portal.js`, `portal.html`, and `competition-tools.css` contain navigation, layout and completion readiness. Leaving a section keeps a form mounted; inactive tools do not require new reads on the home screen. The typed completion confirmation remains required and supplementary readiness is rechecked on submit.
+- `043_captain_draft.sql`, `044_pair_scramble.sql`, `045_skills_contests.sql` and `046_competition_totals_archive.sql` are additive schema migrations with no seeded teams, scores or awards; never modify a previously released migration.
+- Neither a documented scoring proposal nor a successful deployment is authority to choose real captains, change an existing lineup, settle a tie, or decide the Cradle awards. Confirm the settings before the first live event.
+
+## Deferred scope
+
+Optional player avatars are a separate final phase, after all three competition tools are complete and tested. This release does not change profile-picture handling or depend on any avatar work.
+
+## Verification and release
+
+Use branch `feat/draft-pair-scramble-skills`, `npm ci --include=dev --ignore-scripts`, `npm test` and `git diff --check`. Run the repository's existing `disposable-e2e.yml` and `qa-scenario-matrix.yml` workflows on the exact candidate SHA, using only loopback Supabase and synthetic identities. Confirm all intended migrations apply from fresh and from a populated 042 baseline, all three modules load in Chrome on phone and desktop, both sides' individual result allocations reconcile in public, member and Past Trips views, and the disposable database is removed. Do not treat public readback as proof of a real authenticated player write. The protected production workflow must verify remote migration history before building GitHub Pages; no production scoring or roster fixture is part of release verification.
