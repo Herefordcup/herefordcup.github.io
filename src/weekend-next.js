@@ -1,4 +1,4 @@
-import { nextAssignedCard, readWeekendCards, readWeekendSheet } from './weekend-next-cards.js?v=weekend-flow-1';
+import { nextAssignedCard, readWeekendCards, readWeekendSheet } from './weekend-next-cards.js?v=cup-rules-2027-1';
 import { isEditionOrganizer } from './admin-helpers.js?v=competition-2027-1';
 
 // Reads describe a destination. They never start a draft, claim a slot or enter a score.

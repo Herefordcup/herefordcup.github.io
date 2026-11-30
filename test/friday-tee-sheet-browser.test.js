@@ -30,7 +30,7 @@ async function open(t,control={}) {
     if (u.hostname==='fonts.googleapis.com') return route.fulfill({contentType:'text/css',body:''}); // no external font/network
     if (u.origin!==origin) return route.abort();
     if (u.pathname==='/') return route.fulfill({contentType:'text/html',body:'<!doctype html><meta name="viewport" content="width=device-width"><link rel="icon" href="data:,"><link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/portal.css"><link rel="stylesheet" href="/admin.css"><link rel="stylesheet" href="/competition-tools.css"><link rel="stylesheet" href="/friday-tee-sheet.css?v=weekend-flow-1"><main id="host" class="admin-panel"></main>'});
-    if (/^\/src\/(friday-tee-sheet[\w-]*|admin-helpers)\.js$/.test(u.pathname) || ['/friday-tee-sheet.css','/competition-tools.css','/styles.css','/admin.css','/portal.css'].includes(u.pathname)) {
+    if (/^\/src\/(friday-tee-sheet[\w-]*|admin-helpers|cup-2027-rules)\.js$/.test(u.pathname) || ['/friday-tee-sheet.css','/competition-tools.css','/styles.css','/admin.css','/portal.css'].includes(u.pathname)) {
       try { return await route.fulfill({contentType:u.pathname.endsWith('.js')?'text/javascript':'text/css',body:await readFile(new URL('..'+u.pathname,import.meta.url))}); }
       catch { return route.fulfill({status:404,body:'Component asset unavailable'}); }
     }

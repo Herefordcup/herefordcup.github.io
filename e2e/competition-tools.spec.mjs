@@ -4,6 +4,7 @@ import { assertDisposableSupabaseUrl } from '../scripts/e2e/safety.mjs';
 import { observeFridayPublication } from './helpers/friday-publication-receipt.mjs';
 import { playCompetitionWeekend } from './helpers/competition-journey.mjs';
 import { playFridayHandoff } from './helpers/friday-handoff.mjs';
+import { play2027Rules } from './helpers/rules2027-journey.mjs';
 
 // Poll booleans. A normal failed locator matcher can attach the whole signed-in DOM.
 const until = (message, predicate, timeout = 10_000) => expect.poll(predicate, { message, timeout }).toBe(true);
@@ -133,6 +134,7 @@ async function openDisclosure(view, tool) {
 
 test('organizer and ordinary players reach draft, pairs and skills through the portal', { tag: '@competition' }, async ({ competition, portals }) => {
   test.setTimeout(competition.archiveLane?320_000:120_000);
+  if (competition.rulesLane) return play2027Rules(competition, portals);
   if (competition.weekendLane) return playFridayHandoff(competition,portals);
   await openAdminDestinations(portals.organizer);
   await portals.member.bringToFront();

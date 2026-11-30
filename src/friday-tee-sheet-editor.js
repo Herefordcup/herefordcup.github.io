@@ -1,5 +1,6 @@
-import { availableVenue, blankGroup, kinds, maxGroups, ratedTees, reviewSheet, roundName, sideName, sides, tripDateIssue, venueName } from './friday-tee-sheet-model.js?v=weekend-flow-1';
-import { button, el, field, issueList } from './friday-tee-sheet-view.js?v=weekend-flow-1';
+import { availableVenue, blankGroup, fridayTeeChoices, kinds, maxGroups, reviewSheet, roundName, sideName, sides, teeCatalogLoaded, tripDateIssue, venueName } from './friday-tee-sheet-model.js?v=cup-rules-2027-1';
+import { button, el, field, issueList } from './friday-tee-sheet-view.js?v=cup-rules-2027-1';
+import { isCup2027 } from './cup-2027-rules.js?v=cup-rules-2027-1';
 
 function select(name,placeholder,options,value) {
   const node=el('select',null,{name});
@@ -11,6 +12,7 @@ function select(name,placeholder,options,value) {
 
 // The editor owns only an in-memory layout. Review exports a detached RPC payload, never a write.
 export function renderEditor({edit,roster,tournament,courses,round,setRound,active,loadTees,onReview,say}) {
+  const cup=isCup2027(tournament);
   const root=el('section',null,{'data-friday-editor':''});
   const problems=el('details',null,{'data-friday-issues':''}), summary=el('summary'), issueBody=el('div');
   problems.append(summary,issueBody);
@@ -41,29 +43,37 @@ export function renderEditor({edit,roster,tournament,courses,round,setRound,acti
     const tee=select('tee','Choose a rated tee',[],''), hint=el('p',null,{class:'friday-note','aria-live':'polite'});
     const confirm=el('input',null,{type:'checkbox',name:'confirmed'});
     function teeChoices() {
-      const venue=venues.find(c=>c.id===settings.course_id), options=ratedTees(venue);
-      tee.replaceChildren(new Option('Choose a rated tee',''));
-      for (const t of options) tee.add(new Option(`${t.name} · ${t.rating_category==='M'?'Men':'Unisex'} · ${t.rating} / ${t.slope}${/^white(?: tees?)?$/i.test(t.name.trim())?' · suggested':''}`,t.id));
+      const venue=venues.find(c=>c.id===settings.course_id), {options,issue}=fridayTeeChoices(venue,tournament);
+      if (cup && !settings.tee_id && options.length===1) {settings.tee_id=options[0].id;settings.confirmed=false;}
+      tee.replaceChildren(new Option(cup?'White tee required':'Choose a rated tee',''));
+      for (const t of options) tee.add(new Option(`${t.name} · ${t.rating_category==='M'?'Men':'Unisex'} · ${t.rating} / ${t.slope}${!cup && /^white(?: tees?)?$/i.test(t.name.trim())?' · suggested':''}`,t.id));
       tee.value=settings.tee_id; tee.disabled=!options.length;
+      if (!tee.value) settings.confirmed=false;
       confirm.disabled=!tee.value; confirm.checked=!!tee.value && settings.confirmed;
-      hint.textContent=tripDateIssue(edit.date,tournament) || (!venues.length ? `${venueName[kind]} is not confirmed active and available for this Friday.` : !venue ? `Choose ${venueName[kind]} to see its eligible tees.` : !options.length ? 'No rated men’s or unisex tee with 18 distinct stroke indexes is available.' : 'Choose and confirm the shared tee; White is a suggestion, not a selection.');
+      hint.textContent=tripDateIssue(edit.date,tournament) || (!venues.length ? `${venueName[kind]} is not confirmed active and available for this Friday.` : !venue ? `Choose ${venueName[kind]} to see its eligible tees.` : issue || (cup ? 'Both Cup sides play the White tee. Confirm the course and tee for this round.' : 'Choose and confirm the shared tee; White is a suggestion, not a selection.'));
+    }
+    async function checkGeometry() {
+      const id=settings.course_id, venue=venues.find(c=>c.id===id);
+      if (!venue || teeCatalogLoaded(venue)) return;
+      hint.textContent='Checking tee ratings and hole data…';
+      // A retained but hidden editor still needs the completed read when the organizer returns.
+      const sameChoice=()=>root.isConnected && settings.course_id===id;
+      try { await loadTees(venue); if (sameChoice()) {teeChoices();update();} }
+      catch { if (sameChoice()) hint.textContent='Tee data unavailable. Choose the course again to retry.'; }
     }
     function syncVenues(dateChanged=false) {
       venues=tripDateIssue(edit.date,tournament)?[]:courses.filter(c=>availableVenue(c,kind,edit.date));
       course.replaceChildren(new Option('Choose a course',''),...venues.map(c=>new Option(c.name,c.id)));
       if (!venues.some(c=>c.id===settings.course_id)) Object.assign(settings,{course_id:'',tee_id:'',confirmed:false});
+      if (cup && !settings.course_id && venues.length===1) settings.course_id=venues[0].id;
       if (dateChanged) settings.confirmed=false;
       course.value=settings.course_id;course.disabled=!venues.length;teeChoices();
+      if (cup) void checkGeometry();
     }
     dateChanges.push(syncVenues);
-    course.addEventListener('change',async()=>{
+    course.addEventListener('change',()=>{
       if (!ready()) return;
-      const id=course.value; Object.assign(settings,{course_id:id,tee_id:'',confirmed:false}); teeChoices(); update();
-      const venue=venues.find(c=>c.id===id);
-      if (!venue || Array.isArray(venue.tees) && venue.tees.every(t=>Array.isArray(t.holes))) return;
-      hint.textContent='Checking tee ratings and hole data…';
-      try { await loadTees(venue); if (ready() && settings.course_id===id) {teeChoices();update();} }
-      catch { if (ready() && settings.course_id===id) hint.textContent='Tee data unavailable. Choose the course again to retry.'; }
+      Object.assign(settings,{course_id:course.value,tee_id:'',confirmed:false}); teeChoices(); update(); void checkGeometry();
     });
     tee.addEventListener('change',()=>{if (ready()) {settings.tee_id=tee.value; settings.confirmed=false; teeChoices(); update();}});
     confirm.addEventListener('change',()=>{if (ready()) {settings.confirmed=confirm.checked && !!tee.value;update();}});
@@ -71,10 +81,13 @@ export function renderEditor({edit,roster,tournament,courses,round,setRound,acti
     config.append(field('Course',course),field('Shared rated tee',tee));
     if (kind==='texas') {
       const drives=el('input',null,{type:'number',name:'required_tee_shots',min:'0',max:'9',step:'1'}); drives.value=settings.required_tee_shots;
+      drives.readOnly=cup;
       drives.addEventListener('input',()=>{if (ready()) {settings.required_tee_shots=drives.value;update();}});
-      config.append(field('Minimum selected drives per player (0–9)',drives));
+      config.append(field(cup?'Minimum selected drives per player (more may be used)':'Minimum selected drives per player (0–9)',drives));
     } else {
-      const tie=select('tie_rule','Choose how tied nines score',[['split','Split: ½ point per side'],['no_award','No award: 0 points per side']],settings.tie_rule);
+      const options=[['split','Split: ½ point per side']]; if (!cup) options.push(['no_award','No award: 0 points per side']);
+      const tie=select('tie_rule',cup?null:'Choose how tied nines score',options,settings.tie_rule);
+      tie.disabled=cup;
       tie.addEventListener('change',()=>{if (ready()) {settings.tie_rule=tie.value; update();}});
       config.append(field('Tied nine (one point available per nine)',tie));
     }

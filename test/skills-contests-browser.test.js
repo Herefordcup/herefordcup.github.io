@@ -47,7 +47,7 @@ async function visit(t,f,{user=f.organizer,mode='admin',width=320,intercept,tool
   await page.route('**/*',async route=>{
     const u=new URL(route.request().url()); if(u.origin!==origin) return route.abort();
     if(u.pathname==='/') return route.fulfill({contentType:'text/html',body:'<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><main></main>'});
-    if(!/^\/src\/(?:captain-draft|skills-contests(?:-[a-z-]+)?)\.js$/.test(u.pathname)) return route.abort();
+    if(!/^\/src\/(?:captain-draft|skills-contests(?:-[a-z-]+)?|cup-2027-rules)\.js$/.test(u.pathname)) return route.abort();
     let body; try {body=await readFile(new URL(`..${u.pathname}`,import.meta.url),'utf8');} catch{return route.fulfill({status:404,body:''});}
     return route.fulfill({contentType:'text/javascript',body});
   });

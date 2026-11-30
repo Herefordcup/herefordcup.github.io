@@ -110,6 +110,8 @@ jobs:
       max-parallel: 1
       matrix:
         journey: [competition, weekend]
+        include:
+          - journey: rules2027
     timeout-minutes: 18
     steps:
       - name: Check out the tested competition commit

@@ -60,7 +60,7 @@ test('current USGA rows include the requested ratings and slopes for key tee map
 
 test('portal loads the corrected handicap calculation through a cache-busted dependency', async () => {
   const source = await readFile(portalScriptUrl, 'utf8');
-  assert.match(source, /from '\.\/golf\.js\?v=handicap-scoring-1'/);
+  assert.match(source, /from '\.\/golf\.js\?v=cup-rules-2027-1'/);
 });
 
 test('rating migration preserves existing unrated tee ids and clones holes only for extra categories', async () => {
@@ -95,5 +95,5 @@ test('male-only tee migration removes female rating rows while protecting refere
 
 test('player scorecard filters female rating rows as defense in depth', async () => {
   const source = await readFile(portalScriptUrl, 'utf8');
-  assert.match(source, /filter\(tee => tee\.rating_category !== 'F'\)/);
+  assert.match(source, /filter\(\s*(\w+)\s*=>\s*\1\.rating_category\s*!==\s*'F'\s*(?:&&|\))/);
 });

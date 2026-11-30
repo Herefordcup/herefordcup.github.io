@@ -74,6 +74,37 @@ async function saveLineup(page) {
   await page.waitForFunction(() => document.querySelector('#texasScrambleMessage').textContent.includes('plan saved.'), null, { timeout: 3000 });
 }
 
+test('2027 organizer sets four drives on a new Texas card and cannot choose a Blue or non-White Friday tee', async t => {
+  const data=sampleData(); data.tournaments.find(x=>x.id==='cup').slug='hereford-cup-2027';
+  const venue=data.courses[0], base=venue.tees[0];
+  venue.tees=[...venue.tees,...['White','Gold','Blue','Blue/White'].map(name=>({...base,name,id:name}))];
+  const writes=[];const page=await openPlanner(t,data,{saveTexasScramblePlan:p=>{writes.push(p);}});
+  await page.selectOption('#texasScrambleTournament','cup');
+  const min=page.locator(`${form} [name=requiredTeeShots]`),when=page.locator(`${form} [name=startsAt]`),tee=page.locator('#texasScrambleTee');
+  assert.equal(await min.inputValue(),'4','2027 requires four selected drives from every player');
+  assert.equal(await min.evaluate(x=>x.readOnly),true);
+  await when.fill('2027-03-19T08:12');await page.selectOption('#texasScrambleCourse',venue.id);
+  const choices=()=>tee.locator('option:not(:disabled)').evaluateAll(rows=>rows.map(o=>o.value));
+  assert.deepEqual(await choices(),['','White']);assert.equal(await tee.inputValue(),'White','preselect only the unique matching White tee');
+  await when.fill('2027-03-20T08:12');assert.ok((await choices()).includes('Gold'),'a non-Friday course is not White-only');
+  assert.ok(!(await choices()).includes('Blue'));assert.ok(!(await choices()).includes('Blue/White'));
+  await tee.selectOption('Gold');await when.fill('2027-03-19T09:30');assert.equal(await tee.inputValue(),'','changing the day must not silently swap an already chosen Gold tee for White');
+  await page.selectOption(saved,'lineup');assert.equal(await min.inputValue(),'2','inspect the old saved requirement without rewriting it');
+  assert.equal(await tee.inputValue(),base.id,'the saved tee remains identifiable');
+  await page.selectOption('#texasScrambleTournament','other');assert.equal(await min.inputValue(),'3');assert.equal(await min.evaluate(x=>x.readOnly),false);
+  await page.selectOption('#texasScrambleCourse',venue.id);assert.ok((await choices()).includes('Blue'));assert.deepEqual(writes,[]);
+});
+
+test('a 2027 native Texas card with no rated White tee offers no substitute and says what is missing', async t => {
+  const data = sampleData(), venue = data.courses[0];data.tournaments[1].slug='hereford-cup-2027';
+  venue.name='Pinehurst No. 3';venue.tees=[{...venue.tees[0],name:'White',rating:null}, {...venue.tees[0],id:'gold',name:'Gold'}];
+  const page=await openPlanner(t,data);await page.selectOption('#texasScrambleTournament','cup');
+  await page.selectOption('#texasScrambleCourse',venue.id);
+  const tee=page.locator('#texasScrambleTee');assert.equal(await tee.inputValue(),'');
+  assert.deepEqual(await tee.locator('option:not(:disabled)').evaluateAll(rows=>rows.map(o=>o.value)),['']);
+  assert.match(await tee.textContent(),/no rated White tee/i);
+});
+
 test('open the exact tournament lineup with its local start, tee and ordered two-/four-player squads', async t => {
   const page = await openPlanner(t);
   assert.equal(await page.locator(saved).count(), 1, 'planner must offer a saved-session selector');

@@ -90,7 +90,8 @@ async function seed(api, owned, password) {
   const { rest } = api;
   const insert = (table, body) => rest(table, {}, { method: 'POST', body });
   for (const [key, name, storedIndex] of candidates) {
-    const handicap=owned.weekendLane && key==='partner' ? null : storedIndex;
+    const handicap = owned.rulesLane ? { organizer:0, blue:0, white:20, member:16, partner:4 }[key]
+      : owned.weekendLane && key==='partner' ? null : storedIndex;
     const email = `competition-${tag}-${key}@local.test`;
     const role = key === 'organizer' ? 'admin' : 'player';
     const user = await api.createUser({ email, password, email_confirm: true, user_metadata: { display_name: name, full_name: name } });
@@ -110,13 +111,27 @@ async function seed(api, owned, password) {
   // Remove only those new memberships on this just-created tournament.
   await rest('tournament_memberships', { ...scope, user_id: `not.${inList(actors.map(a => a.id))}` }, { method: 'DELETE' });
   const joined = new Date().toISOString();
-  const memberStatus=id=>id===organizer.id && !owned.weekendLane?'pending':'active';
-  const memberRole=id=>id===organizer.id && owned.weekendLane?'admin':'player';
+  const activeOrganizer = owned.weekendLane || owned.rulesLane;
+  const memberStatus=id=>id===organizer.id && !activeOrganizer?'pending':'active';
+  const memberRole=id=>id===organizer.id && activeOrganizer?'admin':'player';
   await rest('tournament_memberships', { on_conflict: 'tournament_id,user_id' }, { method: 'POST', prefer: 'resolution=merge-duplicates',
     body: actors.map(({ id }) => ({ tournament_id: tournamentId, user_id: id, team: null, role:memberRole(id),
       status:memberStatus(id), joined_at:memberStatus(id)==='active' ? joined : null })) });
+  if (owned.control) {
+    // Same year, different slug. Keep it out of both the dated public preview and the live player dashboard.
+    const control = { id: owned.control.id, slug: owned.control.slug, edition_year: 2027, status: 'setup',
+      name: 'Same-year control', starts_on: null, ends_on: null, created_by: organizer.id };
+    await insert('tournaments', control);
+    owned.control.inserted = true;
+    await rest('tournament_memberships', { on_conflict: 'tournament_id,user_id' }, { method: 'POST', prefer: 'resolution=merge-duplicates',
+      body: actors.map(({id}) => ({ tournament_id:control.id, user_id:id, team:null, role:memberRole(id), status:'active', joined_at:joined })) });
+    const saved = one(await rest('tournaments', { id:eq(control.id), select:'id,slug,edition_year,status,starts_on,ends_on,created_by' }), 'same-year control');
+    const roster = await rest('tournament_memberships', { tournament_id:eq(control.id), select:'user_id,team,role,status' });
+    check(['id','slug','edition_year','status','starts_on','ends_on','created_by'].every(k => saved[k]===control[k]) && saved.id!==tournamentId && roster.length===actors.length &&
+      actors.every(a => roster.some(m => m.user_id===a.id && m.team===null && m.role===memberRole(a.id) && m.status==='active')), 'unexpected control root or roster');
+  }
   await insert('courses', { id: courseId, name: 'Competition QA Links', location: 'Disposable', active: true, created_by: organizer.id });
-  await insert('tees', { id: teeId, course_id: courseId, name: 'Competition QA Rated', rating_category: 'M', rating: 72, slope: 113, rating_par: 72, par: 72, yardage: 6300 });
+  await insert('tees', { id: teeId, course_id: courseId, name: owned.rulesLane ? 'White' : 'Competition QA Rated', rating_category: 'M', rating: 72, slope: 113, rating_par: 72, par: 72, yardage: 6300 });
   await insert('holes', Array.from({ length: 18 }, (_, i) => ({ tee_id: teeId, hole_number: i + 1, stroke_index: i + 1, par: 4, yardage: 350 })));
 
   const read = readbacks(rest, owned, actors);
@@ -133,10 +148,10 @@ async function seed(api, owned, password) {
   check(course.active && course.created_by === organizer.id && tee.course_id === courseId && tee.rating_category === 'M'
     && Number(tee.rating) === 72 && tee.slope === 113 && tee.rating_par === 72 && tee.par === 72 && tee.yardage === 6300
     && holes.length === 18 && holes.every((h,i) => h.hole_number === i+1 && h.stroke_index === i+1 && h.par === 4 && h.yardage === 350), 'incomplete rated tee');
-  return { archiveLane: owned.archiveLane, weekendLane: owned.weekendLane, organizer, players, captains: { blue: players[0], white: players[1] }, member: players[2], tournament, course, tee, read };
+  return { archiveLane: owned.archiveLane, weekendLane: owned.weekendLane, rulesLane: owned.rulesLane, control: owned.control, organizer, players, captains: { blue: players[0], white: players[1] }, member: players[2], tournament, course, tee, read };
 }
 
-async function cleanup({ rest, user }, { actors, tournamentId, slug, courseId, teeId, archiveLane, tournamentInserted }) {
+async function cleanup({ rest, user }, { actors, tournamentId, slug, courseId, teeId, archiveLane, tournamentInserted, control }) {
   if (!actors.length) return;
   const owner = eq(actors[0].id);
   const drop = (table, params) => rest(table, params, { method: 'DELETE' });
@@ -145,9 +160,14 @@ async function cleanup({ rest, user }, { actors, tournamentId, slug, courseId, t
   if (archiveLane) {
     // A standalone stack owns the whole run. Never delete an immutable match,
     // its archive or its actors. Retire only our still-selectable root on failure.
-    await rest('tournaments', { ...root, status: 'in.(setup,open,live)' }, { method: 'PATCH', body: { status: 'archived' } });
-    const rows = await rest('tournaments', { ...root, select: 'status' });
-    check((!tournamentInserted && !rows.length) || (rows.length === 1 && ['complete', 'archived'].includes(rows[0].status)), 'could not retire standalone tournament');
+    async function retire(id, slug, inserted) {
+      const target = { id: eq(id), slug: eq(slug), created_by: owner };
+      await rest('tournaments', { ...target, status: 'in.(setup,open,live)' }, { method: 'PATCH', body: { status: 'archived' } });
+      const rows = await rest('tournaments', { ...target, select: 'status' });
+      check((!inserted && !rows.length) || (rows.length === 1 && ['complete', 'archived'].includes(rows[0].status)), 'could not retire standalone tournament');
+    }
+    await retire(tournamentId, slug, tournamentInserted);
+    if (control) await retire(control.id, control.slug, control.inserted);
     return; // supabase stop --no-backup and the volume check are mandatory in this lane.
   }
   await drop('tournaments', root);
@@ -173,9 +193,9 @@ async function cleanup({ rest, user }, { actors, tournamentId, slug, courseId, t
 export async function withCompetitionFixture(use, env = process.env, transport) {
   const origin = assertDisposableSupabaseUrl(env.E2E_SUPABASE_URL);
   const archiveLane=env.E2E_COMPETITION_ARCHIVE_LANE==='1', journey=env.E2E_COMPETITION_JOURNEY ?? 'competition';
-  check(['competition','weekend'].includes(journey),'unrecognized competition journey');
-  const weekendLane=journey==='weekend';
-  check(!weekendLane || archiveLane,'Friday setup requires a standalone stack');
+  check(['competition','weekend','rules2027'].includes(journey),'unrecognized competition journey');
+  const weekendLane=journey==='weekend', rulesLane=journey==='rules2027';
+  check(!(weekendLane || rulesLane) || archiveLane,'edition-specific setup requires a standalone stack');
   const { E2E_SERVICE_ROLE_KEY: serviceKey, E2E_SUPABASE_PUBLISHABLE_KEY: publishable, E2E_USER_PASSWORD: password } = env;
   if (!serviceKey || !publishable || !(password?.length >= 16)) throw new Error('Missing disposable runner configuration.');
   const api = localApi(origin, serviceKey, transport ?? fetch);
@@ -194,7 +214,9 @@ export async function withCompetitionFixture(use, env = process.env, transport) 
     check(Array.isArray(results) && results.length === 0, message);
   }
   const tag = randomBytes(10).toString('hex');
-  const owned = { tag, archiveLane, weekendLane, slug: `competition-qa-${tag}`, tournamentId: randomUUID(), courseId: randomUUID(), teeId: randomUUID(), actors: [] };
+  const owned = { tag, archiveLane, weekendLane, rulesLane, slug: rulesLane ? 'hereford-cup-2027' : `competition-qa-${tag}`,
+    control: rulesLane ? { id: randomUUID(), slug: `competition-control-${tag}` } : null,
+    tournamentId: randomUUID(), courseId: randomUUID(), teeId: randomUUID(), actors: [] };
   try { return await use(await seed(api, owned, password)); }
   finally { await cleanup(api, owned); }
 }

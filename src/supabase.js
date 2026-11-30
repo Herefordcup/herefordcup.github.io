@@ -290,7 +290,7 @@ export async function loadPlayerData(userId, { adminEdition } = {}) {
 
   const [assignmentsResult, tournamentMatchesResult, eventsResult, segmentsResult, rulesResult, statisticsResult, commentaryResult, roundsResult, playersResult, notificationPreferencesResult, scrambleSquadsResult, holeOutcomesResult] = await Promise.all([
     supabase.from('match_players')
-      .select('team, matches!inner(*, courses(name)), profiles(display_name)')
+      .select('team, matches!inner(*, courses(name), match_handicaps:rounds(match_id,user_id,tee_id,course_handicap)), profiles(display_name)')
       .eq('user_id', userId)
       .eq('matches.tournament_id', tournament.id),
     supabase.from('matches')

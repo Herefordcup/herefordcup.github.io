@@ -1,8 +1,8 @@
 import { isEditionOrganizer } from './admin-helpers.js?v=competition-2027-1';
-import { draftField, isId, matchesReview, newLayout, readSheet, reviewSheet } from './friday-tee-sheet-model.js?v=weekend-flow-1';
-import { renderEditor } from './friday-tee-sheet-editor.js?v=weekend-flow-1';
-import { verifiedAttempt } from './friday-tee-sheet-readback.js?v=weekend-flow-1';
-import { el, button, field, rosters, issueList, previewRows, sheetDocument } from './friday-tee-sheet-view.js?v=weekend-flow-1';
+import { draftField, isId, matchesReview, newLayout, readSheet, reviewSheet } from './friday-tee-sheet-model.js?v=cup-rules-2027-1';
+import { renderEditor } from './friday-tee-sheet-editor.js?v=cup-rules-2027-1';
+import { verifiedAttempt } from './friday-tee-sheet-readback.js?v=cup-rules-2027-1';
+import { el, button, field, rosters, issueList, previewRows, sheetDocument } from './friday-tee-sheet-view.js?v=cup-rules-2027-1';
 
 /** Authenticated lazy organizer tool. The owning host supplies the exact edition, client and lifetime. */
 export async function mount(container,ctx) {

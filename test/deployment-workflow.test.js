@@ -76,7 +76,10 @@ test('bootstrap is main-only, confirmation-gated, and repairs exactly 001-028 wi
 test('migration history parser rejects incomplete, divergent, and unexpected histories', () => {
   const local = localMigrationVersions();
   const competitionRelease = [...BASELINE_VERSIONS, '029', '030', '031', '032', '033', '034', '035', '036', '037', '038', '039', '040', '041', '042', '043', '044', '045', '046'];
-  assert.deepEqual(local, [...competitionRelease,'047','048']);
+  const weekendRelease = [...competitionRelease,'047','048'];
+  assert.deepEqual(local, [...weekendRelease,'049','050','051','052']);
+  assert.doesNotThrow(() => verifyMigrationHistory('prefix', listOutput(local, weekendRelease), local));
+  assert.throws(() => verifyMigrationHistory('complete', listOutput(local, weekendRelease), local), /every checked-out migration/);
   assert.doesNotThrow(() => verifyMigrationHistory('prefix', listOutput(local, competitionRelease), local));
   const empty = listOutput(local, []);
   const baseline = listOutput(local, BASELINE_VERSIONS);

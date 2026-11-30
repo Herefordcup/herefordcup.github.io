@@ -1,4 +1,4 @@
-import { kinds, roundName, sides, sideName } from './friday-tee-sheet-model.js?v=weekend-flow-1';
+import { kinds, roundName, sides, sideName } from './friday-tee-sheet-model.js?v=cup-rules-2027-1';
 
 // Roster, catalog and readback strings are text, never markup.
 export function el(tag,text,attrs={}) {
@@ -54,7 +54,7 @@ export function sheetDocument({date,groups,texas,pairs,id:savedId},names) {
       const card=el('article',null,{'data-friday-row':kind}); if (savedId) card.dataset.fridayCard=g.card_id;
       card.append(el('h5',`${clock.format(new Date(g.starts_at))} ET`),el('p',`${g.course_name} · ${g.tee_name} tees`));
       for (const side of sides) if (g[side].length) card.append(el('p',`${sideName[side]}: ${g[side].map(id=>names.get(id)||'Name unavailable').join(' & ')}`));
-      const rule=kind==='texas' ? `${texas.required_tee_shots} selected drives per player.`
+      const rule=kind==='texas' ? `At least ${texas.required_tee_shots} selected drives per player.`
         : {split:'Tied nine: split, ½ point per side.',no_award:'Tied nine: no award, 0 points per side.'}[pairs.tie_rule];
       card.append(el('p',rule,{class:'friday-note'}));section.append(card);
     }

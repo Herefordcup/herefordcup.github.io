@@ -285,6 +285,37 @@ test('a current playing match opens the actual ordinary card, never an old first
   await expect(page.locator('#scorecard')).toBeHidden(); await expect(page.locator('#matchSelect')).toHaveValue(live.matches.id);
 });
 
+test('2027 assigned players cannot select Blue tees, but a personal round can still use the full catalog', async t => {
+  const state=cardFixture(), tmt=state.data.tournament; tmt.slug='hereford-cup-2027';
+  const venue=structuredClone(course);venue.name='Pinehurst No. 2';
+  venue.tees=['White','Gold','Blue','White / Blue'].map((name,i)=>({...course.tees[0],rating_category:'M',id:uuid(63+i),name}));
+  venue.tees.push({...venue.tees[0],id:uuid(67),rating_category:'F'});
+  const sat=native('ordinary',32,'2027-03-20T14:12:00Z');
+  state.data.courses=[venue];state.data.assignments=[sat];state.data.segments=sat.matches.match_segments;
+  const {page,nav}=await openHome(t,state);await nav.getByRole('button',{name:'Play',exact:true}).click();
+  const select=page.locator('#teeSelect'),options=()=>select.locator('option:not(:disabled)').evaluateAll(rows=>rows.map(o=>o.value));
+  await page.selectOption('#matchSelect',sat.matches.id);assert.deepEqual(await options(),['',uuid(63),uuid(64)]);
+  await page.selectOption('#matchSelect','');await page.selectOption('#courseSelect',venue.id);
+  assert.deepEqual(await options(),['',uuid(63),uuid(64),uuid(65),uuid(66)],'personal play keeps Blue, not the excluded rating category');
+  await select.selectOption(uuid(65));await expect(select).toHaveValue(uuid(65));
+});
+
+test('2027 Texas first selection requires a White tee but a genuinely saved legacy tee still displays unchanged', async t => {
+  for(const previous of [false,true]) {
+    const state=cardFixture();state.data.tournament.slug='hereford-cup-2027';
+    const tx=native('texas',30,at('12')),squad=tx.matches.texas_scramble_squads;
+    const alt={...course.tees[0],id:uuid(66),name:'Blue',rating_category:'M'};
+    state.data.courses=[{...course,tees:[{...course.tees[0],rating_category:'U'},alt,{...alt,id:uuid(67),name:'Gold'},{...alt,id:uuid(68),name:'White Tee',rating:null}]}];
+    Object.assign(squad.texas_scramble_sessions,{course_id:previous?course.id:null,tee_id:previous?alt.id:null});squad.texas_scramble_hole_scores=[];
+    state.data.assignments=[tx];state.data.scrambleSquads=[squad];state.data.segments=tx.matches.match_segments;
+    const view=await openHome(t,state);await visit(view,'Play');await view.page.selectOption('#matchSelect',tx.matches.id);
+    const tees=view.page.locator('#teeSelect');
+    if(previous){assert.equal(await tees.inputValue(),alt.id);assert.ok(await tees.isDisabled());}
+    else{await view.page.selectOption('#courseSelect',course.id);assert.deepEqual(await tees.locator('option:not(:disabled)').evaluateAll(rows=>rows.map(o=>o.value)),['',course.tees[0].id]);assert.equal(await tees.inputValue(),'','showing a course must not lock a shared tee');}
+    assert.ok(!view.calls.includes('select_texas_scramble_course_tee'));
+  }
+});
+
 test('the nonplaying verified organizer opens exact draft setup; pending and signed-out accounts make no Home reads', async t => {
   const data=portalData(edition,golfer); data.memberships=[]; data.tournament=null; data.profile.role='admin';
   const admin=await openHome(t,{data,read:(table,fields,filters)=>{assert.equal(table,'tournaments'); assert.equal(filters.edition_year,2027);
@@ -308,8 +339,20 @@ test('Friday builder rechecks organizer authority on activation and protects pen
   await expect(build).toBeVisible(); authorized=false; await build.click(); await expect(build).toBeHidden(); await expect(home).toBeVisible();
   authorized=true; await visit(view,'Play'); await page.locator('#courseSelect').selectOption(course.id); await page.locator('#teeSelect').selectOption(course.tees[0].id);
   const gross=page.getByLabel('Hole 1 gross score',{exact:true}); await gross.fill('7'); await visit(view,'Home');
-  page.once('dialog',d=>d.dismiss()); await build.click(); await expect(home).toBeVisible(); await expect(gross).toHaveValue('7');
-  page.once('dialog',d=>d.accept()); await build.click(); await expect(page).toHaveURL(`${origin}/admin.html?tool=friday&edition=${edition}`);
+  const answerLeavePrompt = async leave => {
+    const handled = page.waitForEvent('dialog').then(async dialog => {
+      const expected = dialog.type()==='confirm' && dialog.message()==='Leave the portal for Friday pairings? Unsaved portal entries will be lost.';
+      if (expected && leave) await dialog.accept(); else await dialog.dismiss();
+      assert.ok(expected, 'Friday navigation must ask about the unsaved portal entry');
+    });
+    // Clicking starts an asynchronous read. Finish this decision before registering for the next one.
+    await Promise.all([handled,build.click()]);
+  };
+  await answerLeavePrompt(false);
+  assert.ok(page.url()===`${origin}/portal.html` && await home.isVisible(), 'Cancel keeps the organizer on Home');
+  assert.ok(await gross.inputValue()==='7', 'Cancel keeps the unsaved score');
+  await answerLeavePrompt(true);
+  await expect.poll(()=>page.url()===`${origin}/admin.html?tool=friday&edition=${edition}`, {message:'Accept opens Friday pairings for this edition'}).toBe(true);
 });
 
 test('a late local pick refreshes only the matching edition; no reads behind an open profile dialog', async t => {
