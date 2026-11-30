@@ -12,6 +12,8 @@
   <link rel="stylesheet" href="scorecard-edit.css?v=compact-scorecard-1">
   <link rel="stylesheet" href="home.css?v=portal-itinerary-days-1">
   <link rel="stylesheet" href="competition-tools.css?v=competition-2027-1">
+  <link rel="stylesheet" href="draft-board.css?v=weekend-flow-1">
+  <link rel="stylesheet" href="weekend-next.css?v=weekend-flow-1">
 </head>
 <body class="portal-body">
   <div class="top-rule"></div>
@@ -77,7 +79,7 @@
         <section class="home-masthead">
           <div class="home-season-line">
             <span class="home-season-name"><span id="homeSeason">HEREFORD CUP</span><span class="season-status" id="homeTournamentStatus">SEASON</span></span>
-            <button class="profile-setup-button" id="profileSetupButton" type="button" aria-haspopup="dialog">
+            <button class="profile-setup-button" id="profileSetupButton" type="button" aria-label="Edit profile" aria-haspopup="dialog">
               <span class="profile-avatar profile-avatar-small" id="profileAvatar" data-profile-avatar aria-hidden="true">HC</span>
               <span>Edit profile</span>
             </button>
@@ -88,7 +90,12 @@
               <h1>Welcome back, <span id="playerName">Golfer</span>.</h1>
               <p id="homeTournamentMeta">Your schedule, match status, and Cup movement in one place.</p>
             </div>
-            <button class="button button-primary" type="button" data-open-view="score">Play now</button>
+            <section id="weekendNext" aria-labelledby="weekendNextTitle">
+              <h2 id="weekendNextTitle">What’s next?</h2>
+              <p id="weekendNextDetail" role="status" tabindex="-1">Checking your next step…</p>
+              <button id="weekendNextAction" class="button button-primary" type="button" aria-describedby="weekendNextDetail" hidden></button>
+              <ul id="weekendNextChoices" aria-label="Choose a scorecard" hidden></ul>
+            </section>
           </div>
           <div class="home-stat-strip" aria-label="Player summary">
             <div><small>HANDICAP</small><strong id="homeHandicap">—</strong></div>
@@ -97,7 +104,7 @@
           </div>
         </section>
 
-        <section class="home-live-card" id="liveMatchPanel">
+        <section class="home-live-card" id="liveMatchPanel" hidden>
           <div class="live-card-label"><i></i><span id="liveMatchLabel">NEXT MATCH</span></div>
           <div id="matchPreview" class="match-preview empty-panel">No assigned match yet.</div>
           <button class="text-button" type="button" data-open-view="cup">Open match center →</button>
@@ -217,6 +224,6 @@
     </form>
   </dialog>
 
-  <script type="module" src="src/portal.js?v=competition-2027-1"></script>
+  <script type="module" src="src/portal.js?v=weekend-flow-1"></script>
 </body>
 </html>

@@ -102,10 +102,14 @@ jobs:
           echo 'Disposable stack stopped; no project containers or database volumes remain.'
 
   competition-archive:
-    # Separate hosted runner: the regular smoke/Texas and the competition journey
-    # each publish their own immutable edition on their own disposable database.
+    # Each journey owns a fresh database. Never reuse the same published edition.
     needs: smoke
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        journey: [competition, weekend]
     timeout-minutes: 18
     steps:
       - name: Check out the tested competition commit
@@ -147,9 +151,10 @@ jobs:
           } >> "$GITHUB_ENV"
       - name: Install the reviewed browser
         run: npx playwright install --with-deps chromium
-      - name: Verify captain picks, paired scores, both contests, public totals and archived replay
+      - name: Run the ${{ matrix.journey }} browser journey on its own database
         env:
           E2E_COMPETITION_ARCHIVE_LANE: '1'
+          E2E_COMPETITION_JOURNEY: ${{ matrix.journey }}
         run: npm run test:e2e -- e2e/competition-tools.spec.mjs --grep @competition --workers=1 --retries=0 --reporter=line
       - name: Destroy standalone competition data
         if: always()

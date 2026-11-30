@@ -239,6 +239,6 @@ test('admin entrypoint cache-busts both changed modules', async () => {
     readFile(new URL('../admin.html', import.meta.url), 'utf8'),
     readFile(adminUrl, 'utf8'),
   ]);
-  assert.match(html, /src\/admin\.js\?v=competition-2027-1/);
-  assert.match(adminSource, /from '\.\/supabase\.js\?v=compact-scorecard-1'/);
+  assert.match(html, /src\/admin\.js\?v=weekend-flow-1/);
+  assert.match(adminSource, /from '\.\/supabase\.js\?v=weekend-flow-1'/);
 });

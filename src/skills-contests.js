@@ -284,7 +284,17 @@ export async function mount(container, ctx) {
       const [data,players]=await Promise.all([read(),manual && ctx.mode==='admin' && ctx.refreshPlayers ? ctx.refreshPlayers() : null]);
       if(leftWorkspace('Refresh results to load this workspace.')) return;
       if(players) ctx.players=players;
-      sheet=data; stale=false; render(); status.textContent='';
+      sheet=data; stale=false;
+      const target=container.dataset.flowContest;
+      if (target!==undefined) {
+        const event=sheet.contests.find(e=>e.kind===target);
+        if (ctx.mode!=='admin' || container.dataset.flowEdition!==id || !sheet.editable || !event) {
+          stale=true;content.replaceChildren();status.textContent='That contest is no longer available here. Refresh results or return to the checklist.';return;
+        }
+        choose.value=target;openTask=event.state==='running' ? 'podium' : '';
+        delete container.dataset.flowContest;delete container.dataset.flowEdition;
+      }
+      render(); status.textContent='';
     }
     catch(e) {if(owned()){stale=true; sheet=null; content.replaceChildren(); status.textContent=`Results unavailable. ${e.message || 'Refresh to retry.'}`;}}
     finally {busy=false; if(owned()) gate();}

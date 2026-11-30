@@ -1,0 +1,14 @@
+.organizer-attention { max-width: 46rem; min-width: 0; overflow-wrap: anywhere; }
+.organizer-attention [hidden] { display: none !important; }
+.organizer-attention [role=status] { margin: .65rem 0; color: var(--ink, #252525); }
+.organizer-attention button { min-height: 44px; padding: .4rem .8rem; border: 1px solid var(--cardinal, #750014); background: white; color: var(--cardinal, #750014); font: inherit; font-weight: 650; cursor: pointer; }
+.organizer-attention ul { margin: 0; padding: 0; list-style: none; max-height: min(60vh, 32rem); overflow-y: auto; }
+.organizer-attention li + li { border-top: 1px solid var(--line, #d6d8da); }
+.organizer-attention a { box-sizing: border-box; display: flex; align-items: center; justify-content: space-between; gap: .75rem; min-height: 44px; padding: .6rem .5rem; color: var(--cardinal, #750014); text-decoration: none; }
+.organizer-attention a strong, .organizer-attention a small { display: block; }
+.organizer-attention a small { margin-top: .18rem; color: #41474c; font-weight: 400; }
+.organizer-attention a:hover strong { text-decoration: underline; }
+.organizer-attention :is(a,button):focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
+.organizer-attention .attention-arrow { flex: none; font-size: 1.25rem; }
+.organizer-attention .attention-pages { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .6rem; }
+.organizer-attention button:is(:disabled,[aria-disabled=true]) { color: #565c60; border-color: #9da2a6; cursor: default; }

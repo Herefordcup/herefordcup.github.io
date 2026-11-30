@@ -31,7 +31,7 @@ async function fixture(t) {
 }
 const activeRoster=(f,user)=>f.as(user, `select m.user_id as id,p.display_name as name,m.team from public.tournament_memberships m
   join public.profiles p on p.id=m.user_id where m.tournament_id=$1 and m.status='active' order by p.display_name`,[f.tournament]);
-async function visit(t,f,{user=f.organizer,mode='admin',width=320,intercept,tool='skills-contests',refreshPlayers=()=>activeRoster(f,user)}={}) {
+async function visit(t,f,{user=f.organizer,mode='admin',width=320,intercept,tool='skills-contests',targetContest,refreshPlayers=()=>activeRoster(f,user)}={}) {
   const page=await browser.newPage({viewport:{width,height:480},serviceWorkers:'block'}); t.after(()=>page.close());
   const errors=[],calls=[]; page.on('pageerror',err=>errors.push(err.message));
   await page.exposeFunction('refreshPlayers',refreshPlayers);
@@ -52,12 +52,13 @@ async function visit(t,f,{user=f.organizer,mode='admin',width=320,intercept,tool
     return route.fulfill({contentType:'text/javascript',body});
   });
   await page.goto(origin);
-  await page.evaluate(async({user,mode,players,id,tool})=>{
+  await page.evaluate(async({user,mode,players,id,tool,targetContest})=>{
     const {mount}=await import(`/src/${tool}.js`);
     window.stillVisible=true; window.abortMount=new AbortController();
     window.ctx={client:{rpc:(...args)=>window.skillsRpc(...args)},tournament:{id,name:'Synthetic Cup',status:'open'},userId:user,mode,players,refreshPlayers:window.refreshPlayers,courses:[],signal:window.abortMount.signal,isVisible:()=>window.stillVisible};
-    await mount(document.querySelector('main'),window.ctx);
-  },{user,mode,players:f.roster,id:f.tournament,tool});
+    const host=document.querySelector('main');if(targetContest)Object.assign(host.dataset,{flowEdition:id,flowContest:targetContest});
+    await mount(host,window.ctx);
+  },{user,mode,players:f.roster,id:f.tournament,tool,targetContest});
   t.after(()=>assert.deepEqual(errors,[])); return {page,calls};
 }
 const button=(p,name)=>p.getByRole('button',{name,exact:true});
@@ -188,6 +189,18 @@ test('a removed host cannot write, and a failed refresh during navigation cannot
   await expect(form(p,'entry')).toHaveCount(0); await expect(p.getByRole('status')).toHaveText(/unavailable|Refresh results/i);
 });
 
+
+test('a checklist bookmark opens the actual Cradle podium without starting another event or awarding points',async t=>{
+  const f=await fixture(t); await f.as(f.organizer,"select public.start_skills_contest($1,'cradle')",[f.tournament]);
+  const {page,calls}=await visit(t,f,{targetContest:'cradle'});
+  await expect(page.locator('[name=contest_kind]')).toHaveValue('cradle',{timeout:1500});
+  await expect(page.locator('form[data-skills=podium]')).toBeVisible();
+  assert.deepEqual(calls,['get_skills_contests']);
+  const missing=await visit(t,f,{targetContest:'long_drive'});
+  await expect(missing.page.getByRole('status')).toContainText(/no longer|not available/i);
+  await expect(button(missing.page,'Start Long Drive')).toHaveCount(0);
+  assert.deepEqual(missing.calls,['get_skills_contests']);
+});
 
 test('an open skills sheet refreshes its roster after a draft before offering podium choices',async t=>{
   const f=await fixture(t);

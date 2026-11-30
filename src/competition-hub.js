@@ -1,3 +1,5 @@
+import { onFileHandicap } from './profile-handicap.js?v=weekend-flow-1';
+
 // The public site consumes an aggregate in its existing preview. This member
 // read is deliberately additive: it never replaces or double-counts old results.
 export async function readCompetitionSummary(client, tournamentId) {
@@ -13,20 +15,22 @@ export async function readCompetitionSummary(client, tournamentId) {
 }
 
 const features = new Map([
-  ['draft', () => import('./captain-draft.js?v=competition-2027-1')],
-  ['pairs', () => import('./pair-scramble.js?v=competition-2027-1')],
-  ['skills', () => import('./skills-contests.js?v=competition-2027-1')],
+  ['draft', () => import('./captain-draft.js?v=weekend-flow-1')],
+  ['pairs', () => import('./pair-scramble.js?v=weekend-flow-1')],
+  ['skills', () => import('./skills-contests.js?v=weekend-flow-1')],
+  ['friday', () => import('./friday-tee-sheet.js?v=weekend-flow-1')],
+  ['attention', () => import('./organizer-attention.js?v=weekend-flow-1')],
 ]);
 
 // Read this edition again when opening a tool: an intervening captain's pick
 // must not leave the organizer planning pairs from yesterday's cached roster.
 export async function readCompetitionPlayers(client, tournamentId) {
   const { data, error } = await client.from('tournament_memberships')
-    .select('user_id,status,role,team,profiles!tournament_memberships_user_id_fkey(display_name,handicap_index)')
+    .select('user_id,status,role,team,profiles!tournament_memberships_user_id_fkey(display_name,handicap_index,handicap_needs_entry)')
     .eq('tournament_id', tournamentId).eq('status', 'active').order('user_id');
   if (error || !Array.isArray(data)) throw new Error('The active roster could not be loaded.');
   return data.map(row => ({ id: row.user_id, name: row.profiles?.display_name || 'Player', team: row.team,
-    role: row.role, handicap: row.profiles?.handicap_index ?? null })).sort((a, b) => a.name.localeCompare(b.name));
+    role: row.role, handicap: onFileHandicap(row.profiles) })).sort((a, b) => a.name.localeCompare(b.name));
 }
 
 export function installCompetitionTools(root, mode, getContext) {
@@ -35,6 +39,7 @@ export function installCompetitionTools(root, mode, getContext) {
   const mounted = new Map();
   async function open(key) {
     if (!features.has(key) || signal.aborted || root.hidden || mounted.has(key)) return;
+    if (mode!=='admin' && (key==='friday' || key==='attention')) return;
     const host = root.querySelector(`[data-competition-slot="${key}"]`);
     if (!host) return;
     const isVisible = () => !signal.aborted && !document.hidden && !root.hidden && host.checkVisibility()
@@ -49,7 +54,7 @@ export function installCompetitionTools(root, mode, getContext) {
       const context = await getContext();
       if (!context?.userId || !context.tournament?.id || !context.client) throw new Error('No current tournament is available for this account.');
       const refreshPlayers = () => readCompetitionPlayers(context.client, context.tournament.id);
-      const players = await refreshPlayers();
+      const players = key==='attention' ? [] : await refreshPlayers();
       if (signal.aborted) return;
       const module = await features.get(key)();
       if (signal.aborted) return;

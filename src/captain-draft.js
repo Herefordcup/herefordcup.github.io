@@ -12,6 +12,55 @@ function button(text, primary = false) {
 }
 
 const sides = { cardinal:'Blue', silver:'White' };
+const finished = draft => draft?.status==='complete' || draft?.status==='closed';
+const unknownIndex = 'Index unavailable';
+function handicapLabel(value) {
+  if (typeof value !== 'number' && !(typeof value === 'string' && /^-?\d+(?:\.\d+)?$/.test(value.trim()))) return unknownIndex;
+  const index = Number(value);
+  if (!Number.isFinite(index) || index < -10 || index > 54 || !Number.isInteger(index * 10)) return unknownIndex;
+  // The stored negative index is a plus handicap in golf notation; scratch is a real zero.
+  return `Index ${index < 0 ? '+' : ''}${Math.abs(index).toFixed(1)}`;
+}
+function playerIndexes(players) {
+  return new Map((Array.isArray(players) ? players : []).filter(p => p?.id).map(p => [p.id,handicapLabel(p.handicap)]));
+}
+function playerRow(player, indexes, note) {
+  const row = element('li',null,'draft-player');
+  const who = element('span',null,'draft-identity');
+  who.append(element('span',player.name));
+  if (note) who.append(element('small',note));
+  row.append(who,element('span',indexes.get(player.id) ?? unknownIndex,'draft-index'));
+  return row;
+}
+function teamBoard(teams, entries, indexes, turnSide) {
+  const board = element('div',null,'draft-board');
+  for (const [side,name] of Object.entries(sides)) {
+    const team = element('section',null,'draft-team');
+    team.setAttribute('aria-label',`${name} team`);
+    const heading = element('div',null,'draft-team-heading');
+    heading.append(element('h3',`${name} team (${teams[side].length})`));
+    if (side===turnSide) heading.append(element('span','Picking now'));
+    team.append(heading);
+    const list = element('ul');
+    for (const p of teams[side]) {
+      const entry=entries.get(p.id);
+      const note=!entry ? 'Outside draft' : entry.side===null ? 'Not drafted'
+        : entry.side!==side ? `Draft side: ${sides[entry.side]}` : entry.is_captain ? 'Captain' : '';
+      list.append(playerRow(p,indexes,note));
+    }
+    team.append(list.childElementCount ? list : element('p','No current players.'));
+    board.append(team);
+  }
+  return board;
+}
+function earlyCloseSummary(entries, active) {
+  const undrafted=entries.filter(p=>p.side===null).length;
+  const eligible=entries.filter(p=>p.side!==null && active.get(p.id)?.team===p.side);
+  const sidesCount=Object.entries(sides).map(([side,name])=>`${eligible.filter(p=>p.side===side).length} ${name}`).join(', ');
+  const changed=entries.length-undrafted-eligible.length;
+  return `Friday pairings: ${eligible.length} eligible (${sidesCount}). Undrafted: ${undrafted} (not included).`
+    + (changed ? ` No longer active on their recorded side: ${changed}.` : '') + ' Team and undrafted lists show current members.';
+}
 let fieldNumber = 0;
 function selectField(parent, title, choices, value) {
   const field = element('div');
@@ -88,7 +137,7 @@ function disclosure(title, items, ordered, opened) {
   });
   if (items.length) {
     const list = element(ordered?'ol':'ul');
-    for (const text of items) list.append(element('li',text));
+    for (const item of items) list.append(typeof item==='string' ? element('li',item) : item);
     details.append(list);
   } else details.append(element('p','None yet.'));
   return details;
@@ -109,15 +158,20 @@ function closeControl(confirm) {
 }
 
 export async function mount(container, ctx) {
-  const root = element('div', null, 'competition-tool');
+  const root = element('div', null, 'competition-tool captain-draft');
   const refresh = button('Refresh');
   const message = element('p');
   message.setAttribute('role','status');
   message.tabIndex=-1;
+  const turn = element('p',null,'draft-turn');
+  turn.setAttribute('aria-live','polite');
+  turn.setAttribute('aria-atomic','true');
   const body = element('div');
-  root.append(refresh, message, body);
+  const handoff = element('div');
+  root.append(refresh, message, turn, body);
   container.replaceChildren(root);
   const event = ctx.tournament?.id;
+  let indexes = playerIndexes(ctx.players);
   let alive = !ctx.signal?.aborted, reading = false, writing = false, state = null;
   let epoch=0, timer=null;
   const lifetime = new AbortController();
@@ -129,14 +183,30 @@ export async function mount(container, ctx) {
 
   function schedule() {
     if (alive && state?.status==='open' && state.writable) {
-      timer ??= setInterval(() => { if (root.isConnected) load(true); else cleanup(); },30_000);
+      timer ??= setInterval(() => { if (root.isConnected) load({automatic:true}); else cleanup(); },30_000);
     } else { clearInterval(timer); timer=null; }
   }
 
-  async function rpc(name, args = {}) {
+  async function requestData(name, args = {}) {
     const request = ctx.client.rpc(name, { target_tournament_id:event, ...args });
     const { data,error } = await (request.abortSignal ? request.abortSignal(lifetime.signal) : request);
     if (error) throw error;
+    return data;
+  }
+  async function showHandoff() {
+    if (!finished(state) || state.writable!==true || !visible()) return;
+    const ticket=epoch;
+    try {
+      // Finished snapshots have no can_start/can_close. This exact-edition predicate also verifies nonplaying global admins.
+      const organizer=await requestData('is_tournament_admin');
+      if (organizer!==true || ticket!==epoch || !visible() || ctx.tournament?.id!==event) return;
+      const link=element('a','Build Friday pairings','button button-primary');
+      link.href=`admin.html?tool=friday&edition=${encodeURIComponent(event)}`;
+      handoff.replaceChildren(link);
+    } catch { /* Without positive role proof, keep the draft readable but omit organizer navigation. */ }
+  }
+  async function rpc(name, args) {
+    const data = await requestData(name,args);
     if (!data || data.tournament_id !== event || !Array.isArray(data.roster) || !Array.isArray(data.entries)) {
       throw new Error('No current draft data was returned.');
     }
@@ -144,6 +214,7 @@ export async function mount(container, ctx) {
   }
   function draw() {
     body.replaceChildren();
+    if (!state || state.status==='not_started') turn.textContent='';
     if (!state) return;
     if (state.status==='not_started') {
       body.append(element('p',state.writable?'The captain draft has not started.':'No draft was recorded for this closed tournament.'));
@@ -157,18 +228,36 @@ export async function mount(container, ctx) {
     const label = shown.status==='complete' ? 'Draft complete.' : shown.status==='closed' ? 'Draft closed. Recorded picks have been kept.'
       : !shown.writable ? 'Tournament closed. This draft is read-only.' : shown.roster_conflict ? 'The roster changed. Picks are paused; an organizer can close the draft and keep its selections.'
       : `Pick ${shown.version}: ${sides[shown.next_side]}'s turn.`;
-    body.append(element('p',label),element('p',`${shown.pick_order==='snake'?'Snake':'Alternating'} order · ${sides[shown.first_side]} first.`));
+    if (turn.textContent!==label) turn.textContent=label;
+    const active = new Map(shown.roster.map(p=>[p.id,p]));
+    const entries = new Map(shown.entries.map(p=>[p.id,p]));
+    const teams = Object.fromEntries(Object.keys(sides).map(side=>[side,shown.roster.filter(p=>p.team===side)]));
+    const counts = element('p',null,'draft-counts');
+    counts.append(element('strong',`Blue ${teams.cardinal.length} · White ${teams.silver.length}`));
+    const mySide=active.get(ctx.userId)?.team;
+    if (sides[mySide]) counts.append(element('span',`Your team: ${sides[mySide]}`));
+    body.append(counts);
+    if (shown.status==='closed') body.append(element('p',earlyCloseSummary(shown.entries,active)));
+    if (finished(shown)) body.append(handoff);
+    body.append(element('p',`${shown.pick_order==='snake'?'Snake':'Alternating'} order · ${sides[shown.first_side]} first.`));
     const captains = shown.entries.filter(p => p.is_captain);
     body.append(element('p',`Captains: ${Object.entries(sides).map(([side,name]) => `${name} — ${captains.find(p => p.side===side)?.name ?? 'Unknown'}`).join(' · ')}`));
-    const remaining = shown.entries.filter(p => p.side===null);
+    const remaining = shown.entries.filter(p => p.side===null && active.has(p.id)).map(p=>active.get(p.id));
     const captain = captains.find(p => p.side===shown.next_side);
     if (live && shown.can_pick && captain?.id===ctx.userId) {
-      const form = element('form',null,'stack-form');
-      const select = selectField(form,'Choose player',[['','Choose a golfer'], ...remaining.map(p => [p.id,p.name])],choice);
+      const form = element('form',null,'stack-form draft-pick');
+      const select = selectField(form,'Choose player',[['','Choose a golfer'], ...remaining.map(p => [p.id,`${p.name} · ${indexes.get(p.id) ?? unknownIndex}`])],choice);
       const submit = button('Confirm pick',true);
-      submit.type='submit'; submit.disabled=!select.value;
-      select.addEventListener('change',() => { choice=select.value; submit.disabled=!choice; });
-      form.append(submit);
+      submit.type='submit';
+      const selected = element('p',null,'draft-selected');
+      // Native selects can clip long options on a phone. Keep type-ahead by name and wrap the full choice below.
+      selected.setAttribute('aria-hidden','true');
+      const syncChoice = () => {
+        choice=select.value; submit.disabled=!choice; selected.hidden=!choice;
+        selected.textContent=choice ? `Selected: ${select.selectedOptions[0].text}` : '';
+      };
+      select.addEventListener('change',syncChoice); syncChoice();
+      form.append(selected,submit);
       form.addEventListener('submit',e => {
         e.preventDefault();
         if (select.value && remaining.some(p => p.id===select.value)) {
@@ -177,15 +266,8 @@ export async function mount(container, ctx) {
       });
       body.append(form);
     }
-    const entries = new Map(shown.entries.map(p => [p.id,p]));
-    for (const [side,name] of Object.entries(sides)) {
-      const players = shown.roster.filter(p => p.team===side).map(p => {
-        const entry=entries.get(p.id);
-        return `${p.name}${entry?.is_captain && entry.side===side?' (captain)':!entry?' (outside draft)':''}`;
-      });
-      body.append(disclosure(`${name} team`,players,false,opened));
-    }
-    if (remaining.length) body.append(disclosure(live?'Available players':'Not drafted',remaining.map(p => p.name),false,opened));
+    body.append(teamBoard(teams,entries,indexes,live ? shown.next_side : null));
+    if (remaining.length) body.append(disclosure(live?'Available players':'Not drafted',remaining.map(p => playerRow(p,indexes)),false,opened));
     const picks = shown.entries.filter(p => p.pick_no!==null).map(p => `${sides[p.side]}: ${p.name}`);
     body.append(disclosure('Pick history',picks,true,opened));
     if (ctx.mode==='admin' && shown.can_close) {
@@ -222,21 +304,35 @@ export async function mount(container, ctx) {
         if (state && state.version!==previousVersion) root.dispatchEvent(new CustomEvent('captain-draft:changed',{
           bubbles:true,detail:{ tournamentId:event,version:state.version },
         }));
+        await showHandoff();
       }
     }
   }
-  async function load(automatic = false) {
+  async function load({automatic=false,initial=false} = {}) {
     if (reading || writing || !visible() || (automatic && choosing())) return;
     if (!event || !ctx.userId) { message.textContent='Sign in and select a tournament to see its draft.'; return; }
     const requestEpoch=++epoch;
+    const current = () => alive && requestEpoch===epoch && (!automatic || (visible() && !choosing()));
     reading=true;
+    handoff.replaceChildren();
     if (!automatic) message.textContent='Loading draft…';
     try {
       const next = await rpc('get_captain_draft');
-      if (!alive || requestEpoch!==epoch || (automatic && (!visible() || choosing()))) return;
+      if (!current()) return;
+      const changed = JSON.stringify(next)!==JSON.stringify(state);
+      let fresh=indexes, warning='';
+      // The hub supplies fresh indexes on mount. Unchanged background polls need only the draft snapshot.
+      if (!initial && ctx.refreshPlayers && next.status!=='not_started' && (!automatic || changed)) {
+        try { fresh=playerIndexes(await ctx.refreshPlayers()); }
+        catch { fresh=new Map(); warning='Handicap indexes unavailable. Refresh to try again.'; }
+        if (!current()) return;
+      }
+      const indexesChanged = next.roster.some(p => fresh.get(p.id)!==indexes.get(p.id));
+      indexes=fresh;
       // Do not replace a select, disclosure or focused node for an unchanged read.
-      if (JSON.stringify(next)!==JSON.stringify(state)) { state=next; draw(); }
-      if (!automatic) message.textContent='';
+      if (changed || indexesChanged) { state=next; draw(); }
+      if (!automatic || warning) message.textContent=warning;
+      await showHandoff();
     } catch (error) {
       if (!alive || requestEpoch!==epoch) return;
       state=null; draw();
@@ -246,12 +342,27 @@ export async function mount(container, ctx) {
     }
   }
   refresh.addEventListener('click',() => load());
+  // Both hosts keep this tool mounted. On return, recheck the finished edition and role without polling it.
+  let wasVisible=visible();
+  function displayChanged() {
+    const now=visible();
+    if (now===wasVisible) return;
+    wasVisible=now;
+    if (!finished(state)) return;
+    if (now) void load({automatic:true});
+    else { ++epoch; reading=false; handoff.replaceChildren(); }
+  }
+  const displayObserver=new MutationObserver(displayChanged);
+  for (let host=container; host; host=host.parentElement) {
+    displayObserver.observe(host,{attributes:true,attributeFilter:['open','hidden','data-admin-route']});
+  }
+  document.addEventListener('visibilitychange',displayChanged,{signal:lifetime.signal});
   function cleanup() {
-    alive=false; ++epoch; clearInterval(timer); lifetime.abort(); root.remove();
+    alive=false; ++epoch; clearInterval(timer); displayObserver.disconnect(); lifetime.abort(); root.remove();
     ctx.signal?.removeEventListener('abort',cleanup);
   }
   ctx.signal?.addEventListener('abort',cleanup,{ once:true });
   if (!alive) { cleanup(); return cleanup; }
-  await load();
+  await load({initial:true});
   return cleanup;
 }

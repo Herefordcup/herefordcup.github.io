@@ -1,6 +1,7 @@
 import { SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL, hasSupabaseConfig } from './config.js';
 import { selectActiveTournament } from './member.js';
 import { validateProfilePhoto } from './profile.js';
+import { onFileHandicap } from './profile-handicap.js?v=weekend-flow-1';
 
 let client;
 
@@ -235,7 +236,9 @@ export async function setTournamentMemberHandicap({ tournamentId, userId, handic
     target_handicap_index: handicapIndex,
   });
   if (error) throw error;
-  return Array.isArray(data) ? data[0] : data;
+  const saved = Array.isArray(data) ? data.length === 1 && data[0] : data;
+  if (saved?.user_id !== userId || onFileHandicap(saved) === null) throw new Error('The saved handicap could not be verified for this player. Refresh the roster before saving again.');
+  return saved;
 }
 
 export function notificationPreferencesOrNull(result) {
@@ -244,14 +247,14 @@ export function notificationPreferencesOrNull(result) {
   throw result.error;
 }
 
-export async function loadPlayerData(userId) {
+export async function loadPlayerData(userId, { adminEdition } = {}) {
   const supabase = await getSupabase();
+  const ownMemberships = supabase.from('tournament_memberships')
+    .select('status, role, team, tournaments(id, name, slug, edition_year, status, starts_on, ends_on)')
+    .eq('user_id', userId);
   const [profileResult, membershipsResult, coursesResult] = await Promise.all([
     supabase.from('profiles').select('*').eq('id', userId).single(),
-    supabase
-      .from('tournament_memberships')
-      .select('status, role, team, tournaments(id, name, slug, edition_year, status, starts_on, ends_on)')
-      .eq('user_id', userId),
+    adminEdition ? ownMemberships.eq('tournament_id', adminEdition) : ownMemberships,
     supabase.from('courses').select('*, tees(*, holes(*))').eq('active', true).order('name'),
   ]);
   for (const result of [profileResult, membershipsResult, coursesResult]) {
@@ -259,6 +262,9 @@ export async function loadPlayerData(userId) {
   }
 
   const memberships = membershipsResult.data ?? [];
+  // An organizer bookmark is not the player's Home. Do not select or load a different playing edition.
+  // Admin still checks is_tournament_admin for the requested edition before exposing its workspaces.
+  if (adminEdition) return { profile: profileResult.data, memberships, courses: coursesResult.data ?? [] };
   const tournament = selectActiveTournament(memberships);
   if (!tournament) {
     return {
@@ -312,7 +318,7 @@ export async function loadPlayerData(userId) {
     supabase.from('rounds').select('*, scores!scores_round_id_fkey(*)')
       .eq('user_id', userId),
     supabase.from('tournament_memberships')
-      .select('user_id, status, role, team, joined_at, profiles!tournament_memberships_user_id_fkey(display_name, handicap_index, profile_photo_path)')
+      .select('user_id, status, role, team, joined_at, profiles!tournament_memberships_user_id_fkey(display_name, handicap_index, handicap_needs_entry, profile_photo_path)')
       .eq('tournament_id', tournament.id)
       .eq('status', 'active'),
     supabase.from('notification_preferences')
@@ -444,12 +450,18 @@ export async function removeProfilePhoto() {
 }
 
 export async function saveProfile(userId, displayName, handicapIndex) {
+  const index = onFileHandicap({handicap_index:handicapIndex});
+  if (index === null) throw new Error('Enter a handicap index from -10 to 54 with at most one decimal place.');
   const supabase = await getSupabase();
-  const { error } = await supabase.from('profiles').update({
+  const { data, error } = await supabase.from('profiles').update({
     display_name: displayName,
-    handicap_index: Number(handicapIndex),
-  }).eq('id', userId);
+    handicap_index: index,
+  }).eq('id', userId).select('id,display_name,handicap_index,handicap_needs_entry').single();
   if (error) throw error;
+  if (data?.id !== userId || data.display_name !== displayName || data.handicap_needs_entry !== false || onFileHandicap(data) !== index) {
+    throw new Error('The saved profile could not be verified. Reload the page to check it before saving again.');
+  }
+  return data;
 }
 
 export async function saveCourseWithTee({ course, tee, holes, userId }) {
@@ -852,7 +864,7 @@ export async function loadMembershipRosterData() {
   const supabase = await getSupabase();
   const [tournaments, memberships] = await Promise.all([
     supabase.from('tournaments').select('*').order('edition_year', { ascending: false }),
-    supabase.from('tournament_memberships').select('*, profiles!tournament_memberships_user_id_fkey(id, display_name, handicap_index, role)').order('created_at'),
+    supabase.from('tournament_memberships').select('*, profiles!tournament_memberships_user_id_fkey(id, display_name, handicap_index, handicap_needs_entry, role)').order('created_at'),
   ]);
   if (tournaments.error) throw tournaments.error;
   if (memberships.error) throw memberships.error;
@@ -906,8 +918,8 @@ export async function loadAdminData() {
   const supabase = await getSupabase();
   const [tournaments, memberships, courses, matches, rules, settings, commentaries, rounds, legacyEditions, scrambleSessions] = await Promise.all([
     supabase.from('tournaments').select('*').order('edition_year', { ascending: false }),
-    supabase.from('tournament_memberships').select('*, profiles!tournament_memberships_user_id_fkey(id, display_name, handicap_index, role)').order('created_at'),
-    supabase.from('courses').select('id, name, tees(id, name, rating_category, rating, slope, par, rating_par, yardage)').eq('active', true).order('name'),
+    supabase.from('tournament_memberships').select('*, profiles!tournament_memberships_user_id_fkey(id, display_name, handicap_index, handicap_needs_entry, role)').order('created_at'),
+    supabase.from('courses').select('id, name, active, available_from, unavailable_until, tees(id, name, rating_category, rating, slope, par, rating_par, yardage)').eq('active', true).order('name'),
     adminMatchPlanQuery(supabase),
     supabase.from('tournament_rules').select('*').eq('active', true).order('sort_order').order('created_at').order('id'),
     supabase.from('commentary_settings').select('*'),

@@ -1,7 +1,9 @@
 import { expect, test as base } from '@playwright/test';
 import { allowCompetitionBrowserRequest, withCompetitionFixture } from '../scripts/e2e/competition-fixture.mjs';
 import { assertDisposableSupabaseUrl } from '../scripts/e2e/safety.mjs';
+import { observeFridayPublication } from './helpers/friday-publication-receipt.mjs';
 import { playCompetitionWeekend } from './helpers/competition-journey.mjs';
+import { playFridayHandoff } from './helpers/friday-handoff.mjs';
 
 // Poll booleans. A normal failed locator matcher can attach the whole signed-in DOM.
 const until = (message, predicate, timeout = 10_000) => expect.poll(predicate, { message, timeout }).toBe(true);
@@ -40,6 +42,7 @@ const test = base.extend({
     const pages = {};
     let pageErrors = 0;
     let localApiErrors = 0;
+    let delivery;
     try {
       // Independent, concurrently authenticated sessions; never share cookies or seed a JWT.
       const actors={organizer:f.organizer,blue:f.captains.blue,white:f.captains.white,member:f.member};
@@ -60,10 +63,13 @@ const test = base.extend({
         }
         pages[label] = page;
       }
+      if (f.weekendLane) delivery=observeFridayPublication(pages.organizer,{apiOrigin,webOrigin:baseURL,edition:f.tournament.id});
       await use(pages);
+      if (delivery) await delivery.verify();
       expect(pageErrors, 'uncaught browser errors').toBe(0);
       expect(localApiErrors, 'failed disposable API responses').toBe(0);
     } finally {
+      delivery?.dispose();
       await Promise.all(contexts.map(async context => {
         try { await Promise.all(context.pages().map(page => page.close())); }
         finally { await context.close(); }
@@ -127,6 +133,7 @@ async function openDisclosure(view, tool) {
 
 test('organizer and ordinary players reach draft, pairs and skills through the portal', { tag: '@competition' }, async ({ competition, portals }) => {
   test.setTimeout(competition.archiveLane?320_000:120_000);
+  if (competition.weekendLane) return playFridayHandoff(competition,portals);
   await openAdminDestinations(portals.organizer);
   await portals.member.bringToFront();
   const nav = portals.member.getByRole('navigation', { name: 'Member portal' });

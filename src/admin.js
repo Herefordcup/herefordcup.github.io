@@ -1,5 +1,7 @@
 import { validateSegments } from './formats.js';
-import { installCompetitionTools, readCompetitionSummary } from './competition-hub.js?v=competition-2027-1';
+import { onFileHandicap } from './profile-handicap.js?v=weekend-flow-1';
+import { installCompetitionTools, readCompetitionPlayers, readCompetitionSummary } from './competition-hub.js?v=weekend-flow-1';
+import { readWeekendTarget, checkWeekendTarget, openWeekendTarget, verifyRetainedTarget, verifyNativeTarget, pinAdminData, adminCompetitionRoutes, unavailable } from './weekend-admin-target.js?v=weekend-flow-1';
 import { selectActiveTournament } from './member.js?v=member-role-1';
 import { scrambleLocalStart, scrambleLockReason } from './texas-scramble-planner.js?v=compact-scorecard-1';
 import { applyMemberCardVisibility, createMutationGate, easternDateTimeInput, easternDateTimeToIso, filterActiveMemberships, isEditionOrganizer, isPublishedArchive, moveFocusFromFilteredCard, optionalNumber, renameMatchPlanPayload, segmentPlayerFromMembership, segmentPlayerOptions, tournamentCompletionReadiness, tournamentTeamLabel } from './admin-helpers.js?v=competition-2027-1';
@@ -41,7 +43,7 @@ import {
   uploadLegacyPhoto,
   updateCommentaryStatus,
   updateCommentaryText,
-} from './supabase.js?v=compact-scorecard-1';
+} from './supabase.js?v=weekend-flow-1';
 
 const courseForm = document.querySelector('#courseForm');
 const holesContainer = document.querySelector('#adminHoles');
@@ -125,6 +127,12 @@ let openingHole = false;
 const finalizingMatches = new Set();
 let savingCorrection = false;
 let globalAdministrator = false;
+let linkedEditionId = null;
+let pinnedEdition = null;
+let completionEdition = null;
+let scorecardEdition = null;
+const resultDrafts = new Map();
+const unverifiedScorecards = new Set();
 
 function setMessage(target, text, isError = false) {
   target.textContent = text;
@@ -538,7 +546,7 @@ function populateTexasScramblePlanner({ tournamentId = texasScrambleTournament.v
 }
 
 async function reloadTexasScrambleData() {
-  const latest = await loadAdminData();
+  const latest = pinAdminData(await loadAdminData(),pinnedEdition);
   // Mounted roster controls close over membership objects. Refresh the planner and
   // its lock evidence, but leave other editors, their records and audit caches intact.
   for (const key of ['scrambleSessions', 'matches', 'tournaments', 'rounds', 'legacyEditions', 'courses']) {
@@ -728,6 +736,7 @@ function renderLegacyPhotoList() {
 }
 
 function membershipTournamentId() {
+  if(linkedEditionId) return adminData.tournaments.some(t=>t.id===linkedEditionId && ['setup','open','live'].includes(t.status)) ? linkedEditionId : '';
   for (const status of ['live', 'open', 'setup']) {
     const tournament = adminData.tournaments.find(item => item.status === status);
     if (tournament) return tournament.id;
@@ -911,7 +920,7 @@ function renderMemberships() {
         handicapInput.max = '54';
         handicapInput.step = '0.1';
         handicapInput.required = true;
-        handicapInput.value = membership.profiles?.handicap_index ?? '';
+        handicapInput.value = onFileHandicap(membership.profiles) ?? '';
         handicapInput.addEventListener('input', () => {
           handicapInput.dataset.dirty = 'true';
         });
@@ -940,6 +949,7 @@ function renderMemberships() {
             membership.profiles = {
               ...membership.profiles,
               handicap_index: Number(saved.handicap_index),
+              handicap_needs_entry: false,
             };
             handicapInput.value = membership.profiles.handicap_index.toFixed(1);
             handicapInput.dataset.dirty = 'false';
@@ -1064,6 +1074,7 @@ async function refreshMembershipRoster() {
   setMessage(membershipMessage, 'Refreshing membership requests…');
   membershipRosterRefreshPromise = (async () => {
     const freshData = await loadMembershipRosterData();
+    if (pinnedEdition) Object.assign(freshData,pinAdminData(freshData,pinnedEdition));
     adminData.tournaments = freshData.tournaments;
     adminData.memberships = freshData.memberships;
     syncScorecardAccess();
@@ -1243,7 +1254,7 @@ async function refreshCompletionCompetition() {
 
 function renderTournamentCompletion() {
   const selectedId = completionTournament.value;
-  const tournaments = adminData.tournaments.filter(tournament => ['open', 'live', 'complete'].includes(tournament.status));
+  const tournaments = adminData.tournaments.filter(tournament => (!completionEdition || completionEdition === tournament.id) && ['open', 'live', 'complete'].includes(tournament.status));
   completionTournament.replaceChildren(
     new Option('Select a tournament', ''),
     ...tournaments.map(tournament => new Option(`${tournament.name} · ${tournament.edition_year} · ${tournament.status}`, tournament.id)),
@@ -1269,7 +1280,7 @@ function populateResultMatchChoices() {
   const selectedResultMatchId = resultMatch.value;
   resultMatch.replaceChildren(
     new Option('Select a match', ''),
-    ...adminData.matches.filter(match => ['scheduled', 'live', 'final'].includes(match.status)).map(match => new Option(match.name, match.id)),
+    ...adminData.matches.filter(match => (!scorecardEdition || match.tournament_id===scorecardEdition) && ['scheduled', 'live', 'final'].includes(match.status)).map(match => new Option(match.name, match.id)),
   );
   if ([...resultMatch.options].some(option => option.value === selectedResultMatchId)) {
     resultMatch.value = selectedResultMatchId;
@@ -1309,6 +1320,7 @@ function canAdministerMatch(match) {
 
 function correctionRestriction(match) {
   if (!match) return '';
+  if (unverifiedScorecards.has(match.id)) return 'This scorecard could not be verified. Reopen its exact link before editing.';
   if (!canAdministerMatch(match)) return 'Only an administrator of this tournament can correct its scores.';
   if (!['scheduled', 'live', 'final'].includes(match.status)) return 'This match is closed to corrections.';
   if (!match.tournament_id) return ''; // A global administrator can still correct a pre-edition match.
@@ -1477,9 +1489,13 @@ async function refreshTeamCorrectionHistory(match) {
   }
 }
 
-function renderResultSegments() {
+function renderResultSegments(keepManualInputs = false) {
   const match = currentScorecardMatch();
   const drafts = scorecardView?.manualDrafts;
+  const inputs = new Map();
+  if (keepManualInputs) for (const input of resultSegmentRows.querySelectorAll('input[type=number]')) {
+    inputs.set(`${input.closest('[data-segment-id]').dataset.segmentId}:${input.name}`,input);
+  }
   const manual = requiresManualTeamResult(match) && !correctionRestriction(match) && !correctionRestriction(listedScorecardMatch());
   const rows = [];
   let ready = Boolean(match?.match_segments?.length);
@@ -1517,10 +1533,10 @@ function renderResultSegments() {
         ['Holes played', 'holesPlayed', 1, segment.holes_played || total] ]) {
         const wrapper = document.createElement('label');
         wrapper.textContent = label;
-        const input = document.createElement('input');
         const key = `${segment.id}:${name}`;
+        const input = inputs.get(key) ?? document.createElement('input');
         Object.assign(input, { name, type: 'number', required: true, min, max: total, value: drafts?.get(key) ?? value });
-        input.addEventListener('input', () => drafts.set(key, input.value));
+        if (!inputs.has(key)) input.addEventListener('input', () => drafts.set(key, input.value));
         wrapper.append(input);
         fields.append(wrapper);
       }
@@ -1759,6 +1775,7 @@ function currentScorecardMatch() {
 
 function renderSubmittedHoles(message) {
   let match = currentScorecardMatch();
+  if (match && unverifiedScorecards.has(match.id)) return scorecardList.render(null,[],false,correctionRestriction(match));
   const allowEdit = match && !correctionRestriction(match) && !correctionRestriction(listedScorecardMatch());
   if (match && !allowEdit && !scorecardView.detail && match.match_segments?.some(isSharedSegment)) {
     // Closed editions keep their existing read boundary. Never describe a partial snapshot as an empty card.
@@ -1779,6 +1796,7 @@ function updateResultDependents(match) {
 }
 
 function canEditHole(target) {
+  if (adminContent.hidden || adminContent.inert) return false;
   if (!sameScorecardView(openedHole?.view, target) || !sameSubmittedHole(openedHole.target, target)
     || !scorecardList.has(target) || correctionRestriction(listedScorecardMatch()) || correctionRestriction(currentScorecardMatch())) return false;
   if (target.kind === 'individual') {
@@ -1922,27 +1940,28 @@ function loadSharedSnapshot(view) {
   const match = listedScorecardMatch();
   if (!match || !view || match.id !== view.matchId || correctionRestriction(match)) return;
   if (view.loading) return view.loading;
+  const version = view.snapshotVersion;
   view.error = '';
   view.loading = (async () => {
     try {
       const latest = await loadCorrectionMatch(match.id);
-      if (scorecardView !== view || !canAdministerMatch(listedScorecardMatch())) return;
+      if (scorecardView !== view || view.snapshotVersion !== version || !canAdministerMatch(listedScorecardMatch())) return;
       if (latest.id !== match.id || latest.tournament_id !== match.tournament_id) throw new Error('The selected match changed.');
       view.detail = latest;
       updateCorrectionAccess(latest);
       renderSubmittedHoles();
       renderResultSegments();
     } catch (error) {
-      if (scorecardView !== view) return;
+      if (scorecardView !== view || view.snapshotVersion !== version) return;
       view.error = `Could not load submitted team entries: ${error.message}. Reopen to retry.`;
       renderSubmittedHoles(view.error);
       setMessage(resultMessage, view.error, true);
-    } finally { view.loading = null; }
+    } finally { if (view.snapshotVersion === version) view.loading = null; }
   })();
   return view.loading;
 }
 
-resultMatch.addEventListener('change', () => {
+function selectResultMatch(detail = null) {
   correctionOpenRequest++;
   resultHistoryRequest++;
   teamHistoryRequest++;
@@ -1953,16 +1972,51 @@ resultMatch.addEventListener('change', () => {
   teamCorrectionHistory.replaceChildren();
   document.querySelector('#teamCorrectionLog').hidden = true;
   const match = listedScorecardMatch();
-  scorecardView = { matchId: match?.id, listed: match, manualDrafts: new Map() };
+  if (match && !resultDrafts.has(match.id)) resultDrafts.set(match.id,new Map());
+  scorecardView = { matchId: match?.id, listed: match, detail, manualDrafts: resultDrafts.get(match?.id) };
   const restricted = updateCorrectionAccess(match);
   renderResultSegments();
   renderSubmittedHoles();
   if (!canAdministerMatch(match)) return;
-  if (!restricted && match.match_segments?.some(isSharedSegment)) {
+  if (!detail && !restricted && match.match_segments?.some(isSharedSegment)) {
     setMessage(resultMessage, 'Loading submitted team entries…');
     void loadSharedSnapshot(scorecardView);
   }
-});
+}
+resultMatch.addEventListener('change', () => selectResultMatch());
+
+function scorecardSaving(id) {
+  return finalizingMatches.has(id) || pendingHole?.target.matchId===id || (savingCorrection && correctionEditor.matchId===id)
+    || (openedHole?.target.matchId===id && document.querySelector('#holeEditDialog form[aria-busy=true]'));
+}
+
+function holdScorecard(id) {
+  unverifiedScorecards.add(id);
+  if (resultMatch.value===id) {
+    updateCorrectionAccess(listedScorecardMatch()); renderSubmittedHoles(); renderResultSegments();
+  }
+}
+
+// Install only this verified record. Do not refresh the planners, the other scorecards, or an
+// already-open correction dialog. Reuse this match's view, row triggers, result drafts and history.
+function installRetainedScorecard({match,rounds,squads}) {
+  const index = adminData.matches.findIndex(m=>m.id===match.id);
+  if ((index>=0 && adminData.matches[index].tournament_id!==match.tournament_id) || !canAdministerMatch(match) || scorecardSaving(match.id)) throw unavailable();
+  const others = adminData.rounds.filter(r=>r.match_id!==match.id);
+  if (rounds.some(r=>others.some(other=>other.id===r.id))) throw unavailable();
+  if (index<0) adminData.matches.push(match); else adminData.matches[index]=match;
+  adminData.rounds = [...others,...rounds];
+  unverifiedScorecards.delete(match.id);
+  const option = [...resultMatch.options].find(o=>o.value===match.id);
+  if (option) option.textContent=match.name; else resultMatch.add(new Option(match.name,match.id));
+  const detail = {...match,correctionSquads:squads};
+  if (resultMatch.value!==match.id || scorecardView?.matchId!==match.id) {
+    resultMatch.value=match.id; selectResultMatch(detail);
+  } else {
+    Object.assign(scorecardView,{listed:match,detail,error:'',loading:null,snapshotVersion:(scorecardView.snapshotVersion ?? 0)+1});
+    updateCorrectionAccess(detail); renderSubmittedHoles(); renderResultSegments(true);
+  }
+}
 
 scorecardHistory.addEventListener('toggle', async () => {
   const match = currentScorecardMatch();
@@ -2436,34 +2490,221 @@ document.querySelector('#generateCommentary').addEventListener('click', async ()
   } catch (error) { setMessage(message, error.message, true); }
 });
 
+const adminStatus = document.querySelector('#adminStatus');
+function refuseRoute(error) {
+  adminContent.hidden = true;
+  setMessage(adminStatus,error.message,true);
+  if (session && location.search) {
+    const home = document.createElement('a'); home.href=pinnedEdition ? `admin.html?edition=${pinnedEdition}` : 'admin.html'; home.textContent='Return to Admin Home';
+    adminStatus.append(' ',home);
+  }
+}
+
+function bindEditionControls(route,target) {
+  const edition = target?.edition || pinnedEdition;
+  if (['roster','requests','members','all'].includes(route)) {
+    const previous = membershipTournamentId();
+    const before = linkedEditionId; linkedEditionId = edition;
+    if (previous !== membershipTournamentId()) {
+      if (membershipManagement.querySelector('[data-dirty=true]') && !confirm('Discard the unsaved roster edits and open a different edition?')) {
+        linkedEditionId=before; throw new Error('Your roster edits were kept. Go back to return to the previous edition.');
+      }
+      renderMemberships();
+    }
+    if (target?.member && [...document.querySelectorAll('#activeMembers [data-member-id]')].some(card=>card.dataset.memberId===target.member && card.hidden)) {
+      activeMemberSearch.value=''; activeMemberTeamFilter.selectedIndex=activeMemberRoleFilter.selectedIndex=0; applyActiveMemberFilters();
+    }
+  }
+  if (['scorecards','all'].includes(route) && scorecardEdition!==edition) {
+    scorecardEdition=edition; populateResultMatchChoices();
+  }
+  if (['completion','all'].includes(route) && completionEdition!==edition) {
+    if (edition && completionTournament.value!==edition && completionConfirmation.value) {
+      if (!confirm('Clear the confirmation for the previous tournament and open this edition?')) throw new Error('Your confirmation was kept. Go back to the previous edition.');
+      completionConfirmation.value='';
+    }
+    completionEdition=edition; renderTournamentCompletion();
+  }
+  if (target?.tool==='completion' && completionTournament.value!==edition) throw unavailable();
+}
+
 async function start() {
   try {
     session = await getCurrentSession();
     if (!session) throw new Error('Sign in through the player portal first.');
-    const playerData = await loadPlayerData(session.user.id);
+    const initialUrl=location.href, target=readWeekendTarget(location.search);
+    const playerData = await loadPlayerData(session.user.id,{adminEdition:target?.edition});
     globalAdministrator = playerData.profile.role === 'admin';
-    const tournamentAdmin = playerData.memberships.some(membership => membership.status === 'active' && membership.role === 'admin');
-    if (playerData.profile.role !== 'admin' && !tournamentAdmin) throw new Error('This page is limited to the tournament administrator.');
-    adminData = await loadAdminData();
+    if (target) {
+      if (!await isEditionOrganizer(await getSupabase(),target.edition)) throw unavailable();
+      pinnedEdition = linkedEditionId = target.edition;
+    } else if (!globalAdministrator && !playerData.memberships.some(membership => membership.status === 'active' && membership.role === 'admin')) {
+      throw new Error('This page is limited to the tournament administrator.');
+    }
+    adminData = pinAdminData(await loadAdminData(),pinnedEdition);
+    if (target) checkWeekendTarget(target,adminData);
     populateAdminChoices();
     renderMemberships();
     hydrateLegacyEdition();
     hydrateCommentarySettings();
     openMatchPlan();
     renderCommentaryApprovals();
-    adminContent.hidden = false;
-    installCompetitionTools(adminContent, 'admin', async () => {
-      const memberships = globalAdministrator
-        ? adminData.tournaments.map(tournaments => ({ status: 'active', tournaments }))
-        : playerData.memberships.filter(m => m.role === 'admin');
-      const tournament = selectActiveTournament(memberships);
-      if (!tournament || !session) return null;
-      return { userId: session.user.id, tournament, courses: playerData.courses || adminData.courses, client: await getSupabase() };
+
+    let competitionEdition=pinnedEdition, pending, appliedUrl, focusCheck=0;
+    async function verifyActor(client,edition) {
+      const [actor,allowed] = await Promise.all([getCurrentSession(),isEditionOrganizer(client,edition)]);
+      if (actor?.user?.id!==session.user.id || !allowed) throw unavailable();
+    }
+    const openCompetition = adminCompetitionRoutes(adminContent,async () => {
+      const memberships = globalAdministrator ? adminData.tournaments.map(tournaments=>({status:'active',tournaments})) : playerData.memberships.filter(m=>m.role==='admin');
+      const tournament = competitionEdition ? checkWeekendTarget({edition:competitionEdition},adminData) : selectActiveTournament(memberships);
+      return tournament && {userId:session.user.id,tournament,courses:playerData.courses || adminData.courses,client:await getSupabase()};
+    },installCompetitionTools,readCompetitionPlayers,refuseRoute);
+
+    async function applyRoute(focusRoute,initial=false) {
+      pending?.abort();
+      appliedUrl=null; ++focusCheck; adminContent.inert=false;
+      const request=new AbortController(); pending=request;
+      const href=location.href, current=()=>!request.signal.aborted && href===location.href;
+      const pickerFocused=document.activeElement?.id==='adminTool';
+      let nativePanel, client, retainedId, snapshot;
+      function refuse(error) {
+        if (retainedId && !scorecardSaving(retainedId)) holdScorecard(retainedId);
+        refuseRoute(error);
+      }
+      const deadline=setTimeout(()=>{if(current()){request.abort();refuse(unavailable());}},15_000);
+      function revealPanel() {
+        if (nativePanel) {nativePanel.inert=false;nativePanel.style.visibility='';}
+      }
+      try {
+        const to=readWeekendTarget(location.search), route=adminContent.dataset.adminRoute || 'all';
+        if (to && route!==to.tool) throw unavailable(); // An exact link needs its matching workspace, not the all-tools fallback.
+        const edition=to?.edition || pinnedEdition;
+        if (edition) {
+          adminContent.hidden=true;
+          if (pinnedEdition && edition!==pinnedEdition) throw unavailable();
+          setMessage(adminStatus,'Checking organizer access…');
+          client=await getSupabase();
+          if (!initial && to) {
+            retainedId=to.match;
+            if (retainedId) {
+              if (scorecardSaving(retainedId)) throw new Error('This scorecard is being saved. Return to this link after the save finishes.');
+              await verifyActor(client,edition); // Authorize before reading any submitted scores.
+              if (!current()) return;
+            }
+            snapshot=await verifyRetainedTarget(client,to,{scorecard:Boolean(retainedId)});
+          }
+          if (!current()) return;
+          await verifyActor(client,edition); // A slow record or startup read can outlive the account's role.
+          if (!to && ['courses','legacy','all'].includes(route)) {
+            // A successful edition check is not a grant for the global workspaces.
+            const profile=globalAdministrator && await client.from('profiles').select('id,role').eq('id',session.user.id).maybeSingle();
+            if (profile?.error || profile?.data?.id!==session.user.id || profile.data.role!=='admin') throw new Error('These tools require a global administrator. Return to this edition’s Admin Home.');
+          }
+          if (to && !snapshot) checkWeekendTarget(to,adminData);
+        }
+        if (!current()) return;
+        bindEditionControls(route,to);
+        if (snapshot) installRetainedScorecard(snapshot);
+        competitionEdition=edition;
+        const label=document.querySelector('#adminEditionScope');
+        if (label) {
+          const scoped=to && adminData.tournaments.find(t=>t.id===edition);
+          label.hidden=!scoped;
+          label.textContent=scoped ? `${scoped.name} · ${scoped.edition_year}` : '';
+        }
+        if (to?.pair || to?.contest) {
+          nativePanel=adminContent.querySelector(`[data-competition-admin="${route}"]`);
+          nativePanel.inert=true; nativePanel.style.visibility='hidden';
+          request.signal.addEventListener('abort',revealPanel,{once:true});
+        }
+        adminContent.hidden = false;
+        if (pickerFocused) document.querySelector('#adminTool')?.focus();
+        focusRoute?.();
+        openWeekendTarget(adminContent,to);
+        setMessage(adminStatus,nativePanel ? 'Checking the linked item…' : '');
+        const nativeControl=await openCompetition(route,to,request.signal);
+        if (!current()) return;
+        if (nativePanel) {
+          await verifyActor(client,edition);
+          if (!current()) return;
+          revealPanel(); nativeControl?.focus(); setMessage(adminStatus,'');
+        }
+        appliedUrl=href;
+      } catch (error) {if (current()) refuse(error);}
+      finally {
+        clearTimeout(deadline);
+        request.signal.removeEventListener('abort',revealPanel);
+        if (pending===request) revealPanel();
+      }
+    }
+    adminContent.addEventListener('hereford:admin-route',e=>{e.preventDefault();void applyRoute(e.detail.focusRoute);});
+    window.addEventListener('pageshow',e=>{if(e.persisted)void applyRoute();});
+    window.addEventListener('focus',async () => {
+      const href=location.href;
+      if (appliedUrl!==href || adminContent.hidden || document.hidden) return;
+      const to=readWeekendTarget(location.search);
+      if (!to || !(to.member || to.match || to.pair || to.contest)) return;
+      // Check the editor in place: no change event, rerender, or discarded input on tab return.
+      const ticket=++focusCheck, focused=document.activeElement;
+      const current=()=>ticket===focusCheck && appliedUrl===href && location.href===href;
+      adminContent.inert=true;
+      const deadline=setTimeout(()=>{if(current()){++focusCheck;adminContent.inert=false;refuseRoute(unavailable());}},15_000);
+      try {
+        const client=await getSupabase();
+        await verifyRetainedTarget(client,to);
+        if (to.pair || to.contest) await verifyNativeTarget(client,to);
+        await verifyActor(client,to.edition);
+      } catch(error) {if(current())refuseRoute(error);}
+      finally {
+        clearTimeout(deadline);
+        if(current()) {
+          adminContent.inert=false;
+          if(!adminContent.hidden && focused?.isConnected && document.activeElement===document.body) focused.focus({preventScroll:true});
+        }
+      }
     });
-  } catch (error) {
-    document.querySelector('.admin-main').querySelectorAll('form').forEach(form => { form.hidden = true; });
-    setMessage(document.querySelector('#adminStatus'), error.message, true);
-  }
+    // The browser can traverse while a correction dialog is still open. Keep its draft, but
+    // do not submit an old editor under the new address while waiting for the dialog to close.
+    adminContent.addEventListener('submit',e=>{if(adminContent.hidden || adminContent.inert || appliedUrl!==location.href){e.preventDefault();e.stopImmediatePropagation();}},true);
+    const rememberSelection=(key,value,remove=[])=>{
+      const u=new URL(location.href);
+      if (value) u.searchParams.set(key,value); else u.searchParams.delete(key);
+      for(const field of remove)u.searchParams.delete(field);
+      if(u.href!==location.href){history.pushState({adminFrom:adminContent.dataset.adminRoute},'',u);appliedUrl=u.href;}
+    };
+    adminContent.addEventListener('change',e=>{
+      if (!e.bubbles || adminContent.hidden) return;
+      const to=readWeekendTarget(location.search), field=e.target;
+      if (to?.match && field===resultMatch) rememberSelection('match',field.value);
+      const key=to?.pair && field.matches('[data-competition-slot=pairs] [name=match]') ? 'pair'
+        : to?.contest && field.matches('[data-competition-slot=skills] [name=contest_kind]') ? 'contest' : null;
+      if (!key) return;
+      if (field.value===to[key] || !allowEditorChange(field)) {
+        field.value=to[key]; e.stopImmediatePropagation(); return;
+      }
+      rememberSelection(key,field.value,key==='pair' ? ['nine'] : []);
+    },true);
+    function allowEditorChange(control) {
+      return !control.closest('[data-competition-slot]')?.querySelector('form[data-route-edited=true]')
+        || confirm('Discard the unsaved changes in this editor and open the selected item?');
+    }
+    adminContent.addEventListener('click',e=>{
+      const to=readWeekendTarget(location.search), action=e.target.closest('[data-pair-action]')?.dataset.pairAction;
+      if (!to?.pair || !['nine-1','nine-2','new','edit-plan'].includes(action)) return;
+      if (e.target.closest('[data-pair-action]').getAttribute('aria-pressed')==='true' || !allowEditorChange(e.target)) {
+        e.preventDefault(); e.stopImmediatePropagation(); return;
+      }
+      if (action.startsWith('nine-')) rememberSelection('nine',action.slice(-1));
+      else rememberSelection('pair',null,['nine']);
+    },true);
+    adminContent.addEventListener('focusin',e=>{
+      const member=e.target.closest('[data-member-id]')?.dataset.memberId;
+      const to=member && readWeekendTarget(location.search);
+      if(to?.member && to.member!==member)rememberSelection('member',member);
+    });
+    await applyRoute(null,initialUrl===location.href);
+  } catch (error) {refuseRoute(error);}
 }
 
 start();

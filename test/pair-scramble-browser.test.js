@@ -152,6 +152,40 @@ const enter = async (page,gross) => {
   await expect(page.locator('[data-pair-status]')).toContainText('Gross saved');
 };
 
+test('Home opens the exact assigned pair and checklist opens the exact nine; a draft gross is never replaced',async t=>{
+  const first=await seedCard('Early slot'), second=await seedCard('Later slot');
+  const {page,calls,start}=await open(t,{actor:f.blue,mode:'member'});
+  async function target(id,nine,send,edition=f.tournament) {
+    await page.evaluate(({id,nine,send,edition})=>{const host=document.querySelector('#host');
+      Object.assign(host.dataset,{flowEdition:edition,flowPair:id});if(nine)host.dataset.flowNine=String(nine);else delete host.dataset.flowNine;
+      if(send)host.dispatchEvent(new CustomEvent('hereford:pair-target'));},{id,nine,send,edition});
+  }
+  await target(second,2,false);await start();
+  await expect(page.locator('[data-pair-card]')).toHaveAttribute('data-pair-card',second,{timeout:1500});
+  await expect(page.locator('[data-pair-action=nine-2]')).toHaveAttribute('aria-pressed','true');
+  await page.locator('[data-pair-entry] [name=gross]').fill('5');
+  await target(first,1,true);await expect(page.locator('[data-pair-entry] [name=gross]')).toHaveValue('5');
+  await expect(page.locator('[data-pair-card]')).toHaveAttribute('data-pair-card',second);
+  await expect(page.locator('[data-pair-status]')).toContainText(/unsaved/i);
+  await page.locator('[data-pair-entry] [name=gross]').fill('');await target(first,1,true);
+  await expect(page.locator('[data-pair-card]')).toHaveAttribute('data-pair-card',first);
+  await target(second,2,true,crypto.randomUUID());await expect(page.locator('[data-pair-card]')).toHaveCount(0);
+  assert.ok(!calls.includes('submit_pair_scramble_gross'));
+});
+
+test('a checklist link requires current organizer access and the exact nine to exist; a member link requires a place on that card',async t=>{
+  const id=await seedCard('Named Friday card');
+  for(const [actor,mode,missingNine] of [[f.blue,'admin',false],[f.admin,'member',false],[f.blue,'member',true]]) {
+    const {page,start,calls}=await open(t,{actor,mode,intercept:(name,args,rows)=>{
+      if(missingNine && name==='get_pair_scramble_cards')return {data:rows[0].value.map(c=>c.id===id?{...c,nines:c.nines.filter(n=>n.nine===1)}:c)};
+    }});
+    await page.evaluate(({edition,id})=>Object.assign(document.querySelector('#host').dataset,{flowEdition:edition,flowPair:id,flowNine:'2'}),{edition:f.tournament,id});
+    await start();await expect(page.locator('[data-pair-card]')).toHaveCount(0,{timeout:1600});
+    await expect(page.locator('[data-pair-status]')).toContainText(/not available/i);
+    assert.ok(!calls.includes('submit_pair_scramble_gross'));
+  }
+});
+
 test('player prints all 18 pre-play allocations without portal controls, then partners hand off the shared card in Chrome', async t=>{
   const id=await seedCard('Print and play');
   const blue=await open(t,{actor:f.blue,mode:'member'}); await choose(blue.page,id);
