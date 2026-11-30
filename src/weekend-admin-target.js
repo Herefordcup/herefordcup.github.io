@@ -149,7 +149,9 @@ export async function verifyNativeTarget(client,target) {
     if (error || !card || card.read_only!==false || (target.nine && !card.nines.some(n=>n.nine===Number(target.nine)))) throw unavailable();
   } else {
     const {data,error} = await client.rpc('get_skills_contests',{target_tournament_id:target.edition});
-    if (error || data?.tournament_id!==target.edition || data.editable!==true || !data.contests?.some(c=>c.kind===target.contest && c.tournament_id===target.edition)) throw unavailable();
+    const event=Array.isArray(data?.contests) && data.contests.find(c=>c.kind===target.contest && c.tournament_id===target.edition);
+    if (error || data?.tournament_id!==target.edition || data.editable!==true || !event) throw unavailable();
+    return event;
   }
 }
 
@@ -197,9 +199,21 @@ export function adminCompetitionRoutes(root, getContext, install, readPlayers, r
     const context = await getContext();
     if (signal.aborted) return;
     if (context?.tournament?.id!==target.edition) throw unavailable();
-    if (state.edition===target.edition && nativeControl(host,target)) {
-      await verifyNativeTarget(context.client,target);
-    } else {
+    let retained=state.edition===target.edition && Boolean(nativeControl(host,target));
+    if (retained) {
+      const event=await verifyNativeTarget(context.client,target);
+      if (signal.aborted) return;
+      if (target.contest) {
+        const rendered=host.querySelector('[data-skills-event]');
+        retained=Boolean(rendered && rendered.dataset.skillsEvent===event.id && rendered.dataset.skillsRevision===String(event.revision));
+        if (retained && event.state==='running') {
+          // Open the existing decision form, without replacing an unfinished entry or submitting anything.
+          const podium=rendered.querySelector('form[data-skills="podium"]')?.closest('details');
+          if (podium) podium.open=true; else retained=false;
+        }
+      }
+    }
+    if (!retained) {
       if (host.querySelector('[aria-busy=true],.pair-toolbar[inert]')) throw new Error('This editor is busy. Finish the current change before reopening the link.');
       if (host.querySelector('form[data-route-edited=true]') && !confirm('Discard the unsaved changes in this editor and open the linked item?')) {
         throw new Error('Your unsaved changes were kept. Go back to return to the previous editor.');

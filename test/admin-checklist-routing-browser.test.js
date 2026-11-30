@@ -53,6 +53,7 @@ async function visit(t,f,href) {
   await context.exposeFunction('readRpc',async(name,args)=>{
     calls.push({name,args});
     if(name==='publish_friday_tee_sheet' && f.publishFridayOnce){const publish=f.publishFridayOnce;delete f.publishFridayOnce;return {data:await publish(args)};}
+    if(name==='start_skills_contest' && f.startSkillsOnce){const start=f.startSkillsOnce;delete f.startSkillsOnce;return {data:await start(args)};}
     if(!['is_tournament_admin','get_organizer_attention','get_pair_scramble_cards','get_skills_contests','get_competition_totals'].includes(name)
       && !(f.fridayReads && ['get_friday_tee_sheet','get_captain_draft'].includes(name))) {
       writes.push(name);return {error:{message:'Unexpected write or RPC'}};
@@ -170,6 +171,46 @@ test('a contest bookmark follows the selected contest and returning to the same 
   const prompt=page.waitForEvent('dialog').then(async d=>{const message=d.message();await d.dismiss();return message;});
   await page.goBack();assert.match(await prompt,/unsaved/i);await expect(page.locator('#adminContent')).toBeHidden();
   await page.goForward();await expect(picker).toHaveValue('cradle');await expect(note).toHaveValue('Keep this podium note');
+});
+
+test('after starting the Cradle, Needs attention opens its already-mounted podium without losing either unsaved form',async t=>{
+  const db=await createMixedEntryFixture();t.after(()=>db.db.close());
+  const {tournament,admin}=db, read=(sql,args)=>db.as(admin,sql,args);
+  const rpc=async(name,...args)=>(await read(`select public.${name}(${args.map((_,i)=>'$'+(i+1)).join(',')}) result`,args))[0].result;
+  const f=fixture();f.actor=admin;f.tables={
+    profiles:await read('select * from public.profiles where id=$1',[admin]),
+    tournaments:await read('select * from public.tournaments where id=$1',[tournament]),
+    tournament_memberships:await read('select m.*,to_jsonb(p) profiles,to_jsonb(e) tournaments from public.tournament_memberships m join public.profiles p on p.id=m.user_id join public.tournaments e on e.id=m.tournament_id where e.id=$1',[tournament])};
+  f.rpc=(name,args)=>rpc(name,args.target_tournament_id,...(name==='get_organizer_attention'?[args.page_number]:[])).then(data=>({data}));
+  f.startSkillsOnce=args=>{assert.deepEqual(args,{target_tournament_id:tournament,contest_kind:'cradle'});return rpc('start_skills_contest',tournament,'cradle');};
+  const {page,calls}=await visit(t,f,url('skills',tournament)), host=page.locator('[data-competition-slot=skills]');
+  const picker=host.locator('[name=contest_kind]'), podium=host.locator('form[data-skills=podium]'), entry=host.locator('form[data-skills=entry]');
+  await picker.selectOption('cradle');await host.getByRole('button',{name:'Start The Cradle',exact:true}).click();
+  await expect(host.locator('[role=status]')).toHaveText('Contest started.');
+  const before=await rpc('get_skills_contests',tournament);assert.equal(before.contests.length,1);assert.equal(before.contests[0].state,'running');
+  const decision=podium.locator('[name=decision_note]'), draft=entry.locator('[name=result_note]');
+  await podium.locator('..').locator('summary').click();await decision.fill('Unsubmitted podium note');const original=await decision.elementHandle();
+  await entry.locator('..').locator('summary').click();await draft.fill('Unsubmitted qualifying note');await expect(podium).toBeHidden();
+  const mark=calls.length;await tool(page,'attention');await checklist(page,'skills').click();
+  await expect(page).toHaveURL(url('skills',tournament,{contest:'cradle'}));await expect(picker).toHaveValue('cradle');
+  await expect(podium).toBeVisible({timeout:2000});await expect(decision).toHaveValue('Unsubmitted podium note');
+  assert.ok(await original.evaluate(n=>n===document.querySelector('[data-skills=podium] [name=decision_note]')));
+  await entry.locator('..').locator('summary').click();await expect(draft).toHaveValue('Unsubmitted qualifying note');
+  assert.deepEqual(await rpc('get_skills_contests',tournament),before);assert.equal(calls.filter(c=>c.name==='start_skills_contest').length,1);
+  assert.ok(calls.slice(mark).filter(c=>c.name).every(c=>/^(get_|is_)/.test(c.name)));
+});
+
+test('a stale contest link shows the current official decision rather than reopening an obsolete podium',async t=>{
+  const f=fixture(),{page}=await visit(t,f,url('skills',A));const host=page.locator('[data-competition-slot=skills]');
+  await host.locator('[name=contest_kind]').selectOption('cradle');await expect(host.locator('form[data-skills=podium]')).toHaveCount(1);
+  const entry=host.locator('form[data-skills=entry]'),note=entry.locator('[name=result_note]');
+  await entry.locator('..').locator('summary').click();await note.fill('Keep until I discard it');
+  await tool(page,'attention');const link=checklist(page,'skills');await expect(link).toBeVisible();
+  const contest=f.contests.find(c=>c.kind==='cradle');Object.assign(contest,{state:'closed_no_points',revision:contest.revision+1,counts_for_cup:false,decision_note:'Closed by the other organizer.'});
+  page.once('dialog',d=>d.dismiss());await link.click();await expect(page.locator('#adminStatus')).toContainText('Your unsaved changes were kept.');
+  await expect(note).toHaveValue('Keep until I discard it');await page.goBack();await expect(link).toBeVisible();
+  page.once('dialog',d=>d.accept());await link.click();await expect(host.locator('[data-skills=official]')).toContainText('Closed by the other organizer.',{timeout:2000});
+  await expect(host.locator('form[data-skills=podium]')).toHaveCount(0);await expect(host.getByRole('button',{name:'Start The Cradle'})).toHaveCount(0);
 });
 
 test('missing, malformed and cross-edition member, match, pair/nine and contest links expose no submitting editor',async t=>{
