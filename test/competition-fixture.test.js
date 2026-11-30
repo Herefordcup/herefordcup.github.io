@@ -41,6 +41,14 @@ test('requires complete disposable credentials and refuses a competing live tour
   assert.equal(calls, 1);
 });
 
+test('an unknown journey or Friday setup outside a standalone stack refuses before the first request',async () => {
+  for(const [settings,why] of [[{E2E_COMPETITION_JOURNEY:'fridy'},/unrecognized competition journey/i],[{E2E_COMPETITION_JOURNEY:'weekend'},/requires a standalone stack/i]]) {
+    let requests=0; const unexpected=()=>{requests++;throw new Error('unexpected fixture side effect');};
+    await assert.rejects(fixture.withCompetitionFixture(unexpected,{...localEnv(),...settings},unexpected),why);
+    assert.equal(requests,0);
+  }
+});
+
 test('transport failures expose only operation and status, never server bodies, URLs, credentials or identities', async () => {
   const env = localEnv();
   const unexpected = () => { throw new Error('unexpected fixture side effect'); };

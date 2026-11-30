@@ -126,7 +126,7 @@ test('segment player selection shows tournament teams and derives the scoring si
   assert.equal(segmentPlayerFromMembership(inactive, 4), null);
   assert.doesNotMatch(adminScript, /Match side|data-side-select|Blue side|White side/);
   assert.match(adminScript, /option\.disabled = disabled/);
-  assert.match(html, /src="src\/admin\.js\?v=competition-2027-1"/);
+  assert.match(html, /src="src\/admin\.js\?v=weekend-flow-1"/);
   assert.match(adminScript, /from '\.\/admin-helpers\.js\?v=competition-2027-1'/);
 });
 
@@ -167,7 +167,7 @@ test('course form supports unrated tees and match times are interpreted in Easte
 test('admin membership roster names the member profile relationship', () => {
   assert.match(
     supabaseScript,
-    /profiles!tournament_memberships_user_id_fkey\(id, display_name, handicap_index, role\)/,
+    /profiles!tournament_memberships_user_id_fkey\(id, display_name, handicap_index, handicap_needs_entry, role\)/,
   );
   assert.doesNotMatch(
     supabaseScript,
@@ -176,7 +176,7 @@ test('admin membership roster names the member profile relationship', () => {
 });
 
 test('tournament administrators can edit an active member handicap through a scoped RPC', async () => {
-  assert.match(adminScript, /membership\.profiles\?\.handicap_index/);
+  assert.match(adminScript, /handicapInput\.value = onFileHandicap\(membership\.profiles\) \?\? ''/);
   assert.match(adminScript, /Save handicap/);
   assert.match(adminScript, /await setTournamentMemberHandicap\(/);
   assert.match(supabaseScript, /export async function setTournamentMemberHandicap/);

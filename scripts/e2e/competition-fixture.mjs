@@ -69,12 +69,13 @@ function readbacks(rest, roots, actors) {
     tournamentRows,
     tournament: async () => one(await rest('tournaments', { id: eq(tournamentId), select: '*' }), 'owned tournament'),
     memberships: () => tournamentRows('tournament_memberships', 'tournament_id,user_id,role,team,status', 'user_id'),
-    profiles: () => rest('profiles', { id: inList(actors.map(a => a.id)), select: 'id,display_name,handicap_index,role' }),
+    profiles: () => rest('profiles', { id: inList(actors.map(a => a.id)), select: 'id,display_name,handicap_index,role'+(roots.weekendLane?',handicap_needs_entry':'') }),
     playerRounds: () => rest('rounds', { user_id: inList(actors.map(a => a.id)), select: 'id,user_id,match_id' }),
     course: async () => one(await rest('courses', { id: eq(courseId), select: '*' }), 'owned course'),
     tee: async () => one(await rest('tees', { id: eq(teeId), course_id: eq(courseId), select: '*' }), 'owned tee'),
     holes: () => rest('holes', { tee_id: eq(teeId), select: 'hole_number,stroke_index,par,yardage', order: 'hole_number' }),
     matches: () => tournamentRows('matches', '*', 'id'),
+    matchNotices: () => rest('notification_jobs', { tournament_id:eq(tournamentId), source_type:'eq.match', select:'source_id,notification_type,status,scheduled_for' }),
     archive: async () => {
       const editions = await rest('legacy_editions', { source_tournament_id: eq(tournamentId), select: '*' });
       if (!editions.length) return { edition: null, results: [] };
@@ -88,13 +89,14 @@ async function seed(api, owned, password) {
   const { actors, tag, tournamentId, courseId, teeId } = owned;
   const { rest } = api;
   const insert = (table, body) => rest(table, {}, { method: 'POST', body });
-  for (const [key, name, handicap] of candidates) {
+  for (const [key, name, storedIndex] of candidates) {
+    const handicap=owned.weekendLane && key==='partner' ? null : storedIndex;
     const email = `competition-${tag}-${key}@local.test`;
     const role = key === 'organizer' ? 'admin' : 'player';
     const user = await api.createUser({ email, password, email_confirm: true, user_metadata: { display_name: name, full_name: name } });
     check(uuid(user?.id) && user.email === email && !actors.some(a => a.id === user.id), 'unexpected disposable Auth identity');
     actors.push(Object.freeze({ id: user.id, name, email, handicap, role }));
-    await rest('profiles', { id: eq(user.id) }, { method: 'PATCH', body: { display_name: name, handicap_index: handicap, role } });
+    await rest('profiles', { id: eq(user.id) }, { method: 'PATCH', body: { display_name: name, ...(handicap===null?{}:{handicap_index: handicap}), role } });
   }
   const [organizer, ...players] = actors;
   // Only the private, standalone stack may claim the public preview. The shared
@@ -108,9 +110,11 @@ async function seed(api, owned, password) {
   // Remove only those new memberships on this just-created tournament.
   await rest('tournament_memberships', { ...scope, user_id: `not.${inList(actors.map(a => a.id))}` }, { method: 'DELETE' });
   const joined = new Date().toISOString();
+  const memberStatus=id=>id===organizer.id && !owned.weekendLane?'pending':'active';
+  const memberRole=id=>id===organizer.id && owned.weekendLane?'admin':'player';
   await rest('tournament_memberships', { on_conflict: 'tournament_id,user_id' }, { method: 'POST', prefer: 'resolution=merge-duplicates',
-    body: actors.map(({ id }) => ({ tournament_id: tournamentId, user_id: id, team: null, role: 'player',
-      status: id === organizer.id ? 'pending' : 'active', joined_at: id === organizer.id ? null : joined })) });
+    body: actors.map(({ id }) => ({ tournament_id: tournamentId, user_id: id, team: null, role:memberRole(id),
+      status:memberStatus(id), joined_at:memberStatus(id)==='active' ? joined : null })) });
   await insert('courses', { id: courseId, name: 'Competition QA Links', location: 'Disposable', active: true, created_by: organizer.id });
   await insert('tees', { id: teeId, course_id: courseId, name: 'Competition QA Rated', rating_category: 'M', rating: 72, slope: 113, rating_par: 72, par: 72, yardage: 6300 });
   await insert('holes', Array.from({ length: 18 }, (_, i) => ({ tee_id: teeId, hole_number: i + 1, stroke_index: i + 1, par: 4, yardage: 350 })));
@@ -122,13 +126,14 @@ async function seed(api, owned, password) {
   check(tournament.id === tournamentId && tournament.slug === owned.slug && tournament.edition_year === 2027 && tournament.status === 'live'
     && tournament.created_by === organizer.id && tournament.starts_on === starts_on && tournament.ends_on === ends_on, 'wrong tournament selected');
   check(memberships.length === actors.length && profiles.length === actors.length && actors.every(actor =>
-    profiles.some(p => p.id === actor.id && p.role === actor.role && p.display_name === actor.name && Number(p.handicap_index) === actor.handicap)
-    && memberships.some(m => m.user_id === actor.id && m.tournament_id === tournamentId && m.team === null && m.role === 'player'
-      && m.status === (actor === organizer ? 'pending' : 'active'))), 'wrong roster or privileges');
+    profiles.some(p => p.id === actor.id && p.role === actor.role && p.display_name === actor.name && Number(p.handicap_index) === (actor.handicap ?? 0)
+      && (!owned.weekendLane || p.handicap_needs_entry === (actor.handicap===null)))
+    && memberships.some(m => m.user_id === actor.id && m.tournament_id === tournamentId && m.team === null && m.role === memberRole(actor.id)
+      && m.status === memberStatus(actor.id))), 'wrong roster or privileges');
   check(course.active && course.created_by === organizer.id && tee.course_id === courseId && tee.rating_category === 'M'
     && Number(tee.rating) === 72 && tee.slope === 113 && tee.rating_par === 72 && tee.par === 72 && tee.yardage === 6300
     && holes.length === 18 && holes.every((h,i) => h.hole_number === i+1 && h.stroke_index === i+1 && h.par === 4 && h.yardage === 350), 'incomplete rated tee');
-  return { archiveLane: owned.archiveLane, organizer, players, captains: { blue: players[0], white: players[1] }, member: players[2], tournament, course, tee, read };
+  return { archiveLane: owned.archiveLane, weekendLane: owned.weekendLane, organizer, players, captains: { blue: players[0], white: players[1] }, member: players[2], tournament, course, tee, read };
 }
 
 async function cleanup({ rest, user }, { actors, tournamentId, slug, courseId, teeId, archiveLane, tournamentInserted }) {
@@ -167,13 +172,16 @@ async function cleanup({ rest, user }, { actors, tournamentId, slug, courseId, t
 
 export async function withCompetitionFixture(use, env = process.env, transport) {
   const origin = assertDisposableSupabaseUrl(env.E2E_SUPABASE_URL);
+  const archiveLane=env.E2E_COMPETITION_ARCHIVE_LANE==='1', journey=env.E2E_COMPETITION_JOURNEY ?? 'competition';
+  check(['competition','weekend'].includes(journey),'unrecognized competition journey');
+  const weekendLane=journey==='weekend';
+  check(!weekendLane || archiveLane,'Friday setup requires a standalone stack');
   const { E2E_SERVICE_ROLE_KEY: serviceKey, E2E_SUPABASE_PUBLISHABLE_KEY: publishable, E2E_USER_PASSWORD: password } = env;
   if (!serviceKey || !publishable || !(password?.length >= 16)) throw new Error('Missing disposable runner configuration.');
   const api = localApi(origin, serviceKey, transport ?? fetch);
   const live = await api.rest('tournaments', { select: 'status', status: 'eq.live', limit: '1' });
   check(Array.isArray(live), 'invalid live tournament preflight');
   if (live.length) throw new Error('Another live tournament already owns this disposable lane.');
-  const archiveLane = env.E2E_COMPETITION_ARCHIVE_LANE === '1';
   if (archiveLane) {
     const [profiles, tournaments] = await Promise.all(['profiles', 'tournaments'].map(table => api.rest(table, { select: 'id', limit: '1' })));
     check([profiles, tournaments].every(rows => Array.isArray(rows) && rows.length === 0), 'archive journeys require a fresh standalone stack, not the shared smoke lane');
@@ -186,7 +194,7 @@ export async function withCompetitionFixture(use, env = process.env, transport) 
     check(Array.isArray(results) && results.length === 0, message);
   }
   const tag = randomBytes(10).toString('hex');
-  const owned = { tag, archiveLane, slug: `competition-qa-${tag}`, tournamentId: randomUUID(), courseId: randomUUID(), teeId: randomUUID(), actors: [] };
+  const owned = { tag, archiveLane, weekendLane, slug: `competition-qa-${tag}`, tournamentId: randomUUID(), courseId: randomUUID(), teeId: randomUUID(), actors: [] };
   try { return await use(await seed(api, owned, password)); }
   finally { await cleanup(api, owned); }
 }

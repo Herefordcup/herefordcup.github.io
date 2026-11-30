@@ -1,0 +1,36 @@
+/* Size the board to its actual organizer panel or Cup disclosure, not the window. */
+.captain-draft .draft-board {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+  gap: .75rem;
+  align-items: start;
+  margin: 1rem 0;
+}
+.captain-draft .draft-team { min-width: 0; border: 1px solid var(--line); background: var(--white); }
+.captain-draft .draft-team-heading {
+  display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .25rem .75rem;
+  border-bottom: 1px solid var(--line); padding: .65rem .85rem; background: var(--paper);
+}
+.captain-draft .draft-team h3 { margin: 0; font-size: 1.05rem; }
+.captain-draft .draft-team-heading > span { color: var(--cardinal); font-size: .85rem; font-weight: 700; }
+.captain-draft .draft-team ul, .captain-draft details ul { list-style: none; margin: 0; padding: 0 .85rem; }
+.captain-draft .draft-team > p { padding: 0 .85rem; }
+.captain-draft .draft-player {
+  display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .1rem .75rem;
+  padding: .55rem 0; overflow-wrap: anywhere;
+}
+.captain-draft .draft-player + .draft-player { border-top: 1px solid var(--line); }
+.captain-draft .draft-identity { min-width: 0; font-weight: 600; }
+.captain-draft .draft-identity small { display: block; font-weight: 400; }
+.captain-draft .draft-index { color: var(--muted); font-size: .88rem; font-variant-numeric: tabular-nums; }
+.captain-draft .draft-turn {
+  margin: .75rem 0 .25rem; padding: .55rem .8rem; border-inline-start: .25rem solid var(--cardinal);
+  background: var(--paper); color: var(--ink); font-size: 1.1rem; font-weight: 700;
+}
+.captain-draft .draft-turn:empty { display: none; }
+.captain-draft .draft-counts { display: flex; flex-wrap: wrap; gap: .25rem 1rem; margin: .5rem 0; }
+.captain-draft .draft-pick { display: grid; grid-template-columns: minmax(0, 1fr); gap: .5rem; }
+.captain-draft .draft-pick select { display: block; width: 100%; min-width: 0; }
+.captain-draft .draft-pick button { justify-self: start; }
+.captain-draft .draft-selected { margin: 0; overflow-wrap: anywhere; }
+.captain-draft summary { min-height: 44px; padding: .65rem 0; cursor: pointer; font-weight: 700; }

@@ -12,6 +12,7 @@ const anchors = {
   scorecards: '#resultFinalizationForm, #resultMatch', completion: '#tournamentCompletionForm',
   rules: '#ruleForm', commentary: '#commentarySettingsForm', legacy: '.legacy-workspace', courses: '#courseForm',
   draft: '[data-competition-admin="draft"]', pairs: '[data-competition-admin="pairs"]', skills: '[data-competition-admin="skills"]',
+  friday: '[data-competition-admin="friday"]', attention: '[data-competition-admin="attention"]',
 };
 const apiSource = await readFile(new URL('src/supabase.js', root), 'utf8');
 const apiStub = [...apiSource.matchAll(/^export (?:async )?function (\w+)\(/gm)]
@@ -288,6 +289,57 @@ test('finish distinguishes an exhibition-only edition from a real tied nine awar
   hasPair=true; await page.locator('#refreshCompetitionReadiness').click(); await expect(submit).toBeEnabled();
 });
 
+test('Admin Home offers unfinished items without expanding the four sections; Friday pairings lives under Rounds',async t=>{
+  const page=await visit(t), nav=page.locator('#adminSectionLinks');
+  await expect(nav.getByRole('link')).toHaveCount(4);
+  const shortcut=page.locator('#adminWorkspaceNav').getByRole('link',{name:'Needs attention',exact:true});
+  await expect(shortcut).toBeVisible({timeout:1700});await shortcut.click();
+  await expect(page.locator('[data-competition-admin="attention"]')).toBeVisible();
+  await page.locator('#adminBack').click();await expect(nav.getByRole('link',{name:'Rounds & pairings',exact:true})).toBeVisible();
+  await nav.getByRole('link',{name:'Rounds & pairings',exact:true}).click();
+  await nav.getByRole('link',{name:'Build Friday pairings',exact:true}).click();
+  await expect(page.locator('[data-competition-admin="friday"]')).toBeVisible();
+});
+
+const linkedEdition='10000000-0000-4000-8000-000000000001';
+const firstGolfer='20000000-0000-4000-8000-000000000001', otherGolfer='20000000-0000-4000-8000-000000000002';
+function linkedRosterApi(allowed=true) {
+  const tournaments=[{id:'10000000-0000-4000-8000-000000000002',name:'Other year',edition_year:2098,status:'live'},
+    {id:linkedEdition,name:'Selected edition',edition_year:2027,status:'open'}];
+  const memberships=[firstGolfer,otherGolfer].map((id,i)=>({tournament_id:linkedEdition,user_id:id,status:'active',role:'player',team:'cardinal',profiles:{id,display_name:'Same name',handicap_index:i?null:7}}));
+  return {loadAdminData:()=>({...emptyData,tournaments,memberships}),loadMembershipRosterData:()=>({tournaments,memberships}),
+    competitionRows:q=>{assert.equal(q.table,'tournaments');assert.deepEqual(q.filters,{id:linkedEdition});return {data:tournaments[1]};},
+    competitionSummary:()=>({data:null}),editionAuthority:a=>{assert.equal(a.target_tournament_id,linkedEdition);return {data:allowed};}};
+}
+test('a checklist link focuses the exact member handicap even with the same name and another live year',async t=>{
+  const page=await visit(t,{query:`?tool=roster&edition=${linkedEdition}&member=${otherGolfer}`,api:linkedRosterApi()});
+  const card=page.locator(`[data-member-id="${otherGolfer}"]`);
+  await expect(card.locator('input[type=number]')).toBeFocused({timeout:1700});
+  await expect(card.locator('input[type=number]')).toHaveValue('');
+  await expect(page.locator(`[data-member-id="${firstGolfer}"] input[type=number]`)).toHaveValue('7');
+  await page.locator('#adminBack').click();await expect(page).not.toHaveURL(/member=/);
+  await expect(page.getByRole('navigation',{name:'Players & teams'})).toBeVisible();
+});
+test('an unfinished-match link opens only the intended scorecard when two editions use the same match name',async t=>{
+  const api=linkedRosterApi(), data=api.loadAdminData(), otherEdition=data.tournaments.find(x=>x.id!==linkedEdition).id;
+  const ids=['30000000-0000-4000-8000-000000000001','30000000-0000-4000-8000-000000000002'];
+  data.matches=ids.map((id,i)=>({id,name:'Friday morning',tournament_id:i?linkedEdition:otherEdition,status:'live',format:'singles',scoring_mode:'gross',match_segments:[]}));
+  data.rounds=ids.map((id,i)=>({id:`round-${i}`,match_id:id,user_id:otherGolfer,profiles:{display_name:'Same name'},scores:[{id:`score-${i}`,round_id:`round-${i}`,hole_number:1,gross_score:i?4:9}]}));
+  api.loadAdminData=()=>data;
+  const page=await visit(t,{query:`?tool=scorecards&edition=${linkedEdition}&match=${ids[1]}`,api});
+  await expect(page.locator('#resultMatch')).toHaveValue(ids[1]);await expect(page.locator('#resultMatch')).toBeFocused();
+  await expect(page.locator('#scorecardHoles')).toContainText('Gross 4');await expect(page.locator('#scorecardHoles')).not.toContainText('Gross 9');
+  const wrong=await visit(t,{query:`?tool=scorecards&edition=${linkedEdition}&match=${ids[0]}`,api});
+  await expect(wrong.locator('#adminStatus')).toContainText(/link is not available/i);await expect(wrong.locator('#adminContent')).toBeHidden();
+});
+test('stale or unauthorized checklist targets never open another golfer or an unrelated Admin workspace',async t=>{
+  for(const [member,allowed] of [[otherGolfer,false],['20000000-0000-4000-8000-000000000099',true],['not-a-uuid',true]]) {
+    const page=await visit(t,{query:`?tool=roster&edition=${linkedEdition}&member=${member}`,api:linkedRosterApi(allowed)});
+    await expect(page.locator('#adminStatus')).toContainText(/link.*(unavailable|no longer|not available)/i,{timeout:1700});
+    await expect(page.locator('#adminContent')).toBeHidden();
+  }
+});
+
 test('new competition tools are separate destinations behind the unchanged Admin home', async t => {
   const page = await visit(t);
   const nav = page.locator('#adminSectionLinks');
@@ -365,8 +417,8 @@ test('each section points to its published tools and the Back link returns to th
   const nav = page.locator('#adminSectionLinks');
   const groups = {
     'Players & teams': [['Membership requests', '#pendingMembers'], ['Team roster', '#activeMemberSearch'], ['Captain draft', anchors.draft]],
-    'Rounds & pairings': [['Match plans & pairings', '#matchPlanForm'], ['Texas Scramble lineups', '#texasScrambleForm'], ['2v2 Scramble', anchors.pairs], ['Courses & tees', '#courseForm']],
-    'Tournament tools': [['Skills contests', anchors.skills], ['Playing rules', '#ruleForm'], ['Match commentary', '#commentarySettingsForm'], ['Past Trips', '#legacyEditionPanel'], ['Finish tournament', '#tournamentCompletionForm']],
+    'Rounds & pairings': [['Match plans & pairings', '#matchPlanForm'], ['Build Friday pairings', anchors.friday], ['Texas Scramble lineups', '#texasScrambleForm'], ['2v2 Scramble', anchors.pairs], ['Courses & tees', '#courseForm']],
+    'Tournament tools': [['Needs attention', anchors.attention], ['Skills contests', anchors.skills], ['Playing rules', '#ruleForm'], ['Match commentary', '#commentarySettingsForm'], ['Past Trips', '#legacyEditionPanel'], ['Finish tournament', '#tournamentCompletionForm']],
   };
   for (const [section, items] of Object.entries(groups)) {
     await nav.getByRole('link', { name: section, exact: true }).click();

@@ -119,7 +119,9 @@ test('member home is a summary-first dashboard with live action, player snapshot
   ]) {
     assert.match(html, new RegExp(`id=["']${id}["']`), `missing #${id}`);
   }
-  assert.match(html, /data-open-view="score"[^>]*>Play now</);
+  assert.match(html, /id="weekendNext" aria-labelledby="weekendNextTitle"/);
+  assert.match(html, /<button id="weekendNextAction"[^>]*aria-describedby="weekendNextDetail" hidden>/);
+  assert.doesNotMatch(html, />Play now</);
   assert.match(portalScript, /function renderHomeSummary\(/);
   assert.match(portalScript, /function renderRecentResults\(/);
   assert.match(portalScript, /function renderLiveMatch\(/);
@@ -131,8 +133,8 @@ test('member home is a summary-first dashboard with live action, player snapshot
 test('More includes a tournament player directory without private contact data', () => {
   assert.match(html, /id="playersList"/);
   assert.match(html, />Players</);
-  assert.match(supabaseScript, /profiles!tournament_memberships_user_id_fkey\(display_name, handicap_index, profile_photo_path\)/);
-  assert.match(portalScript, /from '\.\/supabase\.js\?v=compact-scorecard-1'/);
+  assert.match(supabaseScript, /profiles!tournament_memberships_user_id_fkey\(display_name, handicap_index, handicap_needs_entry, profile_photo_path\)/);
+  assert.match(portalScript, /from '\.\/supabase\.js\?v=weekend-flow-1'/);
   assert.match(portalScript, /function renderPlayers\(/);
   assert.doesNotMatch(portalScript, /player\.email|profiles\(email/);
 });
@@ -170,7 +172,7 @@ test('member loader and preview wire tournament and assignment isolation helpers
   assert.match(supabaseScript, /selectActiveTournament/);
   assert.match(supabaseScript, /const tournament = selectActiveTournament/);
   assert.match(supabaseScript, /\.eq\('tournament_id', tournament\.id\)/);
-  assert.match(portalScript, /nextUpcomingAssignment/);
+  assert.match(portalScript, /onDisplay: renderLiveMatch/);
   assert.match(portalScript, /assignedSegmentsForPlayer/);
   assert.match(portalScript, /segmentRelationships/);
   assert.match(portalScript, /Partner/);
@@ -269,7 +271,7 @@ test('scorecard setup includes an 18-hole, front-nine, and back-nine selector', 
   assert.match(html, /<option value="front9">Front 9 \(holes 1–9\)<\/option>/);
   assert.match(html, /<option value="back9">Back 9 \(holes 10–18\)<\/option>/);
   assert.match(portalScript, /holeNumbersForRound\(holeRangeSelect\.value, segments\)/);
-  assert.match(html, /src="src\/portal\.js\?v=competition-2027-1"/);
+  assert.match(html, /src="src\/portal\.js\?v=weekend-flow-1"/);
   assert.match(portalScript, /from '\.\/round-entry\.js\?v=round-holes-1'/);
 });
 
@@ -301,11 +303,13 @@ test('member commentary distinguishes untouched AI copy from administrator edits
   assert.doesNotMatch(supabaseScript, /from\('match_commentaries'\)[\s\S]*?\.limit\(5\)/);
 });
 
-test('Cup loads tournament-wide matches while Home stays member-assignment scoped', () => {
+test('Cup loads tournament-wide matches while Home stays member-assignment scoped', async () => {
   assert.match(supabaseScript, /from\('matches'\)[\s\S]*eq\('tournament_id', tournament\.id\)/);
   assert.match(supabaseScript, /matches: tournamentMatchesResult\.data/);
   assert.match(portalScript, /const matches = playerData\.matches/);
-  assert.match(portalScript, /nextUpcomingAssignment\(playerData\.assignments\)/);
+  assert.match(portalScript, /next\.edition === playerData\?\.tournament\?\.id && next\.match\?\.id === next\.cardId/);
+  const cardReader = await readFile(new URL('../src/weekend-next-cards.js', import.meta.url), 'utf8');
+  assert.match(cardReader, /from\('match_players'\)\.select\(matchFields\)\.eq\('user_id', userId\)\.eq\('matches\.tournament_id', edition\)/);
   assert.match(portalScript, /match_segment_players/);
 });
 

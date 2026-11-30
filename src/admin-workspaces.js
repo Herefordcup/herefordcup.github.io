@@ -11,6 +11,8 @@ const tools = [
   ['draft', 'Captain draft', '[data-competition-admin="draft"]'],
   ['pairs', '2v2 Scramble', '[data-competition-admin="pairs"]'],
   ['skills', 'Skills contests', '[data-competition-admin="skills"]'],
+  ['friday', 'Build Friday pairings', '[data-competition-admin="friday"]'],
+  ['attention', 'Needs attention', '[data-competition-admin="attention"]'],
 ];
 
 const menus = new Map([
@@ -27,11 +29,13 @@ const menus = new Map([
   ] }],
   ['rounds', { title: 'Rounds & pairings', items: [
     ['matches', 'Match plans & pairings', 'Set the format, hole ranges and opponents.'],
+    ['friday', 'Build Friday pairings', 'Review the full Friday tee sheet before publishing it.'],
     ['scramble', 'Texas Scramble lineups', 'Set tee groups and shared scoring rules.'],
     ['pairs', '2v2 Scramble', 'Play another pair for points on each nine.'],
     ['courses', 'Courses & tees', 'Manage tees, ratings and hole details.'],
   ] }],
   ['tournament', { title: 'Tournament tools', items: [
+    ['attention', 'Needs attention', 'Open a missing handicap, unfinished card or unconfirmed contest.'],
     ['skills', 'Skills contests', 'Record distances, tiebreaks and confirmed awards.'],
     ['rules', 'Playing rules', 'Edit the rules shown to players.'],
     ['commentary', 'Match commentary', 'Manage recaps and commentary settings.'],
@@ -40,8 +44,15 @@ const menus = new Map([
   ] }],
 ]);
 
+const initialEdition = new URL(location.href).searchParams.get('edition');
 function linkUrl(route) {
   const url = new URL(location.href);
+  // A named card or person belongs only to the route from which it was opened.
+  for (const key of ['member','pair','nine','contest','match']) url.searchParams.delete(key);
+  // Global tools have no tournament selector. A planner already open in an unscoped
+  // document keeps its own edition and draft when returning from a checklist item.
+  if (['all','legacy','courses'].includes(route) || (!initialEdition && ['matches','scramble','rules','commentary'].includes(route))) url.searchParams.delete('edition');
+  else if (initialEdition) url.searchParams.set('edition',initialEdition);
   if (route === 'home') url.searchParams.delete('tool');
   else url.searchParams.set('tool', route);
   return url;
@@ -117,8 +128,13 @@ function mountAdminWorkspaces(root) {
   heading.tabIndex = -1;
   const list = document.createElement('nav');
   list.id = 'adminSectionLinks';
-  menu.append(heading, list);
-  shell.append(bar, menu);
+  const attention = document.createElement('a');
+  attention.className='button admin-attention-link'; attention.dataset.adminRoute='attention';
+  attention.href=linkUrl('attention').href; attention.textContent='Needs attention';
+  menu.append(heading, list, attention);
+  const editionLabel=document.createElement('p');
+  editionLabel.id='adminEditionScope'; editionLabel.className='eyebrow'; editionLabel.hidden=true;
+  shell.append(editionLabel, bar, menu);
   root.prepend(shell); // The original authenticated Admin gate controls this whole subtree.
   const grid = panels.get('rules').closest('.admin-grid');
   let current;
@@ -148,38 +164,46 @@ function mountAdminWorkspaces(root) {
     menu.hidden = !group;
     bar.hidden = route === 'home';
     label.hidden = Boolean(group);
-    const parent = parents.get(route) || 'home';
+    attention.hidden = route !== 'home';
+    attention.href = linkUrl('attention').href;
+    const parent = history.state?.adminChecklist ? 'attention' : route==='attention' && history.state?.adminFrom==='home' ? 'home' : parents.get(route) || 'home';
     back.href = linkUrl(parent).href;
     back.dataset.adminRoute = parent;
-    back.textContent = `‹ Back to ${parent === 'home' ? 'Admin' : menus.get(parent).title}`;
+    back.textContent = `‹ Back to ${parent === 'home' ? 'Admin' : parent === 'attention' ? 'Needs attention' : menus.get(parent).title}`;
     if (group) {
       heading.textContent = group.title;
       list.setAttribute('aria-label', route === 'home' ? 'Admin sections' : group.title);
       list.replaceChildren(...group.items.map(menuLink));
       updatePendingCount();
     } else chooser.value = route;
-    if (focus && !root.hidden) {
-      const returnedLink = group && [...list.children].find(link => link.dataset.adminRoute === previous);
+    const focusRoute = () => {
+      if (!focus || root.hidden) return;
+      const returnedLink = group && ([...list.children].find(link => link.dataset.adminRoute === previous)
+        || (route==='home' && previous==='attention' && attention));
       const destination = group ? returnedLink || heading : route === 'scorecards' ? root.querySelector('#resultMatch') : back;
       destination.focus({ preventScroll: true });
       window.scrollTo(0, 0);
-    }
+    };
+    if (root.dispatchEvent(new CustomEvent('hereford:admin-route', {cancelable:true,detail:{focusRoute}}))) focusRoute();
   }
 
   show(routeFromUrl());
-  function navigate(route, focus) {
-    if (route === current) return;
-    history.pushState({ ...history.state, adminFrom: current }, '', linkUrl(route));
+  function navigate(route, focus, url = linkUrl(route), checklist = false) {
+    if (url.href === location.href) return;
+    if (checklist) history.replaceState({...history.state, adminReturnLink:url.href}, '');
+    history.pushState({ adminFrom: current, adminChecklist: checklist }, '', url);
     show(route, focus);
   }
-  shell.addEventListener('click', event => {
-    const link = event.target.closest('a[data-admin-route]');
-    if (!link || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  root.addEventListener('click', event => {
+    const link = event.target.closest('a[href]');
+    if (!link || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || link.hasAttribute('download') || (link.target && link.target !== '_self')) return;
+    const url = new URL(link.href);
+    if (url.origin !== location.origin || url.pathname !== location.pathname || (!link.dataset.adminRoute && !url.searchParams.has('tool'))) return;
     event.preventDefault();
-    const route = link.dataset.adminRoute;
+    const route = link.dataset.adminRoute || url.searchParams.get('tool');
     // Go up within Admin even when the user arrived on a direct tool bookmark.
     if (link === back && history.state?.adminFrom === route) history.back();
-    else navigate(route, true);
+    else navigate(route, true, url, current === 'attention' && link.hasAttribute('data-attention-link'));
   });
   chooser.addEventListener('change', () => {
     navigate(chooser.value, false); // Keep keyboard focus on the native quick switcher.
@@ -187,7 +211,6 @@ function mountAdminWorkspaces(root) {
   let waitingForDialog;
   function restoreFromHistory() {
     const route = routeFromUrl();
-    if (route === current) return;
     const dialog = document.querySelector('dialog[open]');
     if (dialog) {
       // Keep the sheet, its draft and its scorecard together. Wait for the user

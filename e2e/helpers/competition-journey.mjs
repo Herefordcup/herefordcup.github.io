@@ -10,7 +10,7 @@ const has=(loc,text)=>wait(text,async()=>((await loc.textContent())||'').include
 const slot=(page,key)=>page.locator(`[data-competition-slot="${key}"]`);
 async function read(page,feature,id){
   return page.evaluate(async({feature,id})=>{
-    const {getSupabase}=await import('/src/supabase.js?v=compact-scorecard-1');
+    const {getSupabase}=await import('/src/supabase.js?v=weekend-flow-1');
     const endpoints={draft:['get_captain_draft',{target_tournament_id:id}],pairs:['get_pair_scramble_cards',{p_tournament_id:id}],
       skills:['get_skills_contests',{target_tournament_id:id}],points:['get_competition_totals',{target_tournament_id:id}]};
     const {data,error}=await (await getSupabase()).rpc(...endpoints[feature]);

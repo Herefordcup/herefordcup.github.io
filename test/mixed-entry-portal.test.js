@@ -27,7 +27,7 @@ async function localAssets(page, transport) {
   });
 }
 
-async function openPlayer(user, matchId, width, saveProfile = async () => {}) {
+async function openPlayer(user, matchId, width, beforeRoundWrite = async () => {}) {
   const page = await browser.newPage({ viewport: { width, height: 850 }, serviceWorkers: 'block' });
   const rows = async (sql, params) => (await f.db.query(sql, params)).rows;
   const roundRows = () => rows(`select r.*, coalesce((select jsonb_agg(s order by s.hole_number) from public.scores s
@@ -45,11 +45,12 @@ async function openPlayer(user, matchId, width, saveProfile = async () => {}) {
     events: [], rules: [], statistics: [], commentaries: [], players: [], scrambleSquads: [],
   });
   await page.exposeFunction('fixtureData', data);
-  await page.exposeFunction('fixtureProfile', saveProfile);
+
   await page.exposeFunction('fixtureOutcome', ({ segmentId, holeNumber, winner }) => f.saveOutcome(user, segmentId, holeNumber, winner));
   await page.exposeFunction('fixtureComplete', id => f.complete(user, id));
   await page.exposeFunction('fixtureRound', async ({ userId, matchId: selected, teeId, courseId, scores, existingRound }) => {
     assert.deepEqual([userId, selected, teeId, courseId], [user, matchId, f.tee.id, f.tee.course_id]);
+    await beforeRoundWrite(); // Pause the actual pending score, not an unrelated profile update.
     const round = existingRound?.id ?? await f.openRound(user, matchId);
     await f.saveScores(user, round, scores);
     return (await roundRows())[0];
@@ -58,7 +59,7 @@ async function openPlayer(user, matchId, width, saveProfile = async () => {}) {
     export const getCurrentSession = async () => ({user: {id: ${JSON.stringify(user)}}});
     export const loadPlayerData = window.fixtureData, submitMatchHoleOutcome = window.fixtureOutcome,
       saveRound = window.fixtureRound, completeMatchIfReady = window.fixtureComplete;
-    export const requestTournamentMembership = async () => {}, saveProfile = window.fixtureProfile,
+    export const requestTournamentMembership = async () => {}, saveProfile = async () => {},
       loadOwnTournamentMemberships = async () => (await window.fixtureData()).memberships;`;
   await localAssets(page, transport);
   await page.goto(`${origin}/portal.html`);

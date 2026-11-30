@@ -160,6 +160,23 @@ async function emptyStack() {
   } catch (error) { await db.close(); throw error; }
 }
 
+test('Friday browser fixture starts with a real unentered index, an active organizer and zero scheduled cards', async t => {
+  const db=await emptyStack();t.after(()=>db.close());
+  const config={...env(),E2E_COMPETITION_ARCHIVE_LANE:'1',E2E_COMPETITION_JOURNEY:'weekend'};
+  await withCompetitionFixture(async f=>{
+    assert.equal(f.weekendLane,true,'dispatch the Friday browser journey, not a second run of the legacy archive');
+    const roster=await f.read.memberships();
+    assert.ok(roster.some(m=>m.user_id===f.organizer.id && m.role==='admin' && m.status==='active' && m.team===null));
+    assert.equal(roster.filter(m=>m.role==='player'&&m.status==='active'&&m.team===null).length,4);
+    const profiles=await f.read.profiles();
+    assert.deepEqual(profiles.filter(p=>p.handicap_needs_entry).map(p=>p.id),[f.players[3].id]);
+    assert.equal(Number(profiles.find(p=>p.id===f.players[3].id).handicap_index),0,'fresh signup is not the same as confirmed scratch');
+    assert.deepEqual(await f.read.matches(),[]);assert.deepEqual(await f.read.playerRounds(),[]);
+    assert.equal(typeof f.read.matchNotices,'function','the release gate needs a read-only query for this edition’s match outbox');
+    assert.deepEqual(await f.read.matchNotices(),[],'membership notices are not notifications about a match');
+  },config,databaseTransport(db,config));
+});
+
 test('standalone failure retires only its exact tournament and leaves the planned archive alone for stack destruction', { timeout: 90_000 }, async () => {
   const db = await emptyStack();
   try {
