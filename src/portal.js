@@ -1,13 +1,15 @@
-import { courseHandicapForTee, scoreIndividualHoleForSegment } from './golf.js?v=handicap-scoring-1';
+import { courseHandicapForTee, scoreIndividualHoleForSegment } from './golf.js?v=cup-rules-2027-1';
 import { matchPoints } from './scoring.js';
-import { assignedRoundScoringMode, formatSegmentLabel, individualEntryBlockReason, segmentHoleCount } from './formats.js?v=handicap-scoring-1';
+import { allowedCupTee, hasTexasRating, isCupFriday, isCup2027 as uses2027TeeRules } from './cup-2027-rules.js?v=cup-rules-2027-1';
+import { assignedRoundScoringMode, formatSegmentLabel, individualEntryBlockReason, segmentHoleCount } from './formats.js?v=cup-rules-2027-1';
 import { summarizeLeagueStats, summarizePlayerStats } from './stats.js';
+import { matchStrokeRule, playerMatchStrokes } from './match-results.js?v=cup-rules-2027-1';
 import { assertRoundAssignment, holeNumbersForRound, mergePersistedScores, unsavedScoreRows } from './round-entry.js?v=round-holes-1';
 import { commentaryForMatch, formatHomeDate, formatHomeDateRange, formatMatchupPlayers, orderHomeMatches } from './home.js?v=itinerary-1';
 import { renderMemberItinerary } from './member-itinerary.js?v=portal-itinerary-days-1';
-import { installWeekendNext } from './weekend-next.js?v=weekend-flow-1';
-import { readWeekendMatch } from './weekend-next-cards.js?v=weekend-flow-1';
-import { installCompetitionTools, readCompetitionSummary } from './competition-hub.js?v=weekend-flow-1';
+import { installWeekendNext } from './weekend-next.js?v=cup-rules-2027-1';
+import { readWeekendMatch } from './weekend-next-cards.js?v=cup-rules-2027-1';
+import { installCompetitionTools, readCompetitionSummary } from './competition-hub.js?v=cup-rules-2027-1';
 import { avatarInitials, normalizeProfileInput, playerDisplayName, profileAvatarUrl, validateProfilePhoto } from './profile.js?v=player-name-1';
 import { onFileHandicap } from './profile-handicap.js?v=weekend-flow-1';
 import {
@@ -46,7 +48,7 @@ import {
   uploadProfilePhoto,
   validateAuthInput,
   waitForPasswordRecovery,
-} from './supabase.js?v=weekend-flow-1';
+} from './supabase.js?v=cup-rules-2027-1';
 
 const authView = document.querySelector('#authView');
 const accessPendingView = document.querySelector('#accessPendingView');
@@ -201,7 +203,7 @@ function cardBinding(userId, match, segments, squad, round) {
     squad && [squad.id, squad.side, squad.session_id, shared.id, shared.course_id, shared.tee_id, shared.start_hole, shared.end_hole,
       shared.required_tee_shots, lineup(squad.texas_scramble_squad_players)],
     assignedSegmentsForPlayer(segments, userId).map(s => [s.id, s.start_hole, s.end_hole, s.entry_mode, s.format, s.scoring_mode,
-      s.handicap_allowance, s.point_value, lineup(s.match_segment_players)]).sort()]);
+      s.handicap_allowance, s.match_stroke_cap, s.point_value, lineup(s.match_segment_players)]).sort()]);
 }
 function rememberCardBinding() {
   const match = playerData?.matches.find(m => m.id === matchSelect.value) ?? selectedMatch();
@@ -400,6 +402,12 @@ function renderHomeSummary() {
   document.querySelector('#homeScheduleTitle').textContent = tripRange ? `${tripRange} itinerary` : 'Tournament itinerary';
 }
 
+function memberSegmentLabel(segment) {
+  const label = formatSegmentLabel({ startHole: segment.start_hole, endHole: segment.end_hole, format: segment.format,
+    scoringMode: segment.scoring_mode, handicapAllowance: segment.handicap_allowance, pointValue: segment.point_value });
+  return matchStrokeRule(segment) ? `${label} · Match limit: one stroke per hole` : label;
+}
+
 function renderLiveMatch(next) {
   const texas = (next?.choices || [next]).filter(card => card?.kind === 'texas' && card.edition === playerData?.tournament?.id);
   if (texas.length) renderRecentResults(texas);
@@ -420,14 +428,7 @@ function renderLiveMatch(next) {
   preview.append(element('span', '', [date && `${date} ET`, course, formatName(match.format), formatName(match.scoring_mode)].filter(Boolean).join(' · ')));
   const segments = assignedSegmentsForPlayer(match.match_segments, session.user.id);
   for (const segment of segments) {
-    preview.append(element('span', '', formatSegmentLabel({
-      startHole: segment.start_hole,
-      endHole: segment.end_hole,
-      format: segment.format,
-      scoringMode: segment.scoring_mode,
-      handicapAllowance: segment.handicap_allowance,
-      pointValue: segment.point_value,
-    })));
+    preview.append(element('span', '', memberSegmentLabel(segment)));
     const relationships = segmentRelationships(segment, session.user.id);
     if (relationships.partners.length) {
       preview.append(element('span', '', `Partner: ${relationships.partners.join(', ')}`));
@@ -528,14 +529,7 @@ function renderCup() {
     details.append(element('strong', '', match.name));
     details.append(element('small', '', `${match.courses?.name ?? 'Course TBA'} · ${formatName(match.format)}`));
     for (const segment of playerData.segments.filter(item => item.match_id === match.id)) {
-      details.append(element('small', '', formatSegmentLabel({
-        startHole: segment.start_hole,
-        endHole: segment.end_hole,
-        format: segment.format,
-        scoringMode: segment.scoring_mode,
-        handicapAllowance: segment.handicap_allowance,
-        pointValue: segment.point_value,
-      })));
+      details.append(element('small', '', memberSegmentLabel(segment)));
       const names = (segment.match_segment_players ?? []).map(player => player.profiles?.display_name || 'Player');
       details.append(element('small', '', `Assignments: ${names.join(', ') || 'TBA'}`));
     }
@@ -883,12 +877,13 @@ async function onHoleCorrectionSaved(target, result) {
   const sameMatch = row => row.match_id === target.matchId;
   const match = fresh.matches.find(row => row.id === target.matchId && row.tournament_id === tournamentId);
   const assignment = playerData.assignments.find(item => item.matches?.id === target.matchId);
-  if (!match || !assignment || !fresh.assignments.some(item => item.matches?.id === target.matchId)) {
+  const freshAssignment = fresh.assignments.find(item => item.matches?.id === target.matchId);
+  if (!match || !assignment || !freshAssignment) {
     playerData.assignments = playerData.assignments.filter(item => item !== assignment);
     if (matchSelect.value === target.matchId) removeHoleEdits();
     return 'This assigned card is no longer available.';
   }
-  Object.assign(assignment.matches, match);
+  Object.assign(assignment.matches, match, { match_handicaps: freshAssignment.matches.match_handicaps ?? [] });
   const segmentIds = new Set([...playerData.segments, ...fresh.segments].filter(sameMatch).map(row => row.id));
   // Standings include every match in this tournament. Keep other scorecards'
   // bound segment objects and draft controls; refresh their result facts.
@@ -985,8 +980,12 @@ function renderAssignmentSummary() {
   } else {
     for (const segment of selectedMatchSegments()) {
       const entry = segment.entry_mode === 'hole_outcomes' ? 'Hole winner entry' : 'Full player scores';
-      add(`Holes ${segment.start_hole}–${segment.end_hole} · ${formatName(segment.format)} · ${entry}`);
+      add(`${memberSegmentLabel(segment)} · ${entry}`);
+      const { opponents } = segmentRelationships(segment, session.user.id);
+      if (opponents.length) add(`Opponent${opponents.length === 1 ? '' : 's'}: ${opponents.join(', ')}`);
     }
+    const rule = selectedMatchSegments().map(matchStrokeRule).find(Boolean);
+    if (rule) add(rule);
   }
   assignmentSummary.append(heading, details);
 }
@@ -1040,7 +1039,11 @@ function selectedScoringMode() {
 }
 
 function baseCourseHandicap() {
-  if (!selectedTee || handicapInput.value === '') return null;
+  if (!selectedTee) return null;
+  if (existingRound?.match_id && existingRound.match_id === matchSelect.value && existingRound.tee_id === selectedTee.id) {
+    return existingRound.course_handicap ?? null;
+  }
+  if (handicapInput.value === '') return null;
   return courseHandicapForTee(handicapInput.value, selectedTee, 'net');
 }
 
@@ -1049,24 +1052,28 @@ function updateScoreModeHelp() {
   const courseMath = 'Course handicap is calculated from your index, tee rating, slope, and rating par.';
   const segmentMath = 'Gross holes ignore handicap strokes; net holes apply the segment allowance.';
   help.textContent = selectedMatch()
-    ? `${courseMath} ${segmentMath}`
+    ? `${courseMath} ${segmentMath} A saved round keeps its original course handicap.`
     : `No assigned match uses a standalone gross scorecard. ${courseMath} ${segmentMath}`;
 }
 
 function updateCourseHandicap() {
-  if (!selectedTee) {
-    document.querySelector('#courseHandicap').textContent = '—';
-    return null;
-  }
-  if (handicapInput.value === '') {
-    document.querySelector('#courseHandicap').textContent = '—';
-    if (!saveButton.hidden) updateSummary();
-    return null;
-  }
-  const handicap = courseHandicapForTee(handicapInput.value, selectedTee, 'net');
-  document.querySelector('#courseHandicap').textContent = handicap ?? 'Rating pending';
-  updateSummary();
+  const handicap = baseCourseHandicap();
+  document.querySelector('#courseHandicap').textContent = handicap ?? (!selectedTee || handicapInput.value === '' ? '—' : 'Rating pending');
+  if (selectedTee && (!saveButton.hidden || handicap !== null)) updateSummary();
   return handicap;
+}
+
+function yourMatchStrokes(segment) {
+  const match = selectedMatch();
+  if (!match || !selectedTee || !matchStrokeRule(segment)) return null;
+  // The player's first save can postdate the assignment read. Use the actual returned round.
+  const rounds = match.match_handicaps ?? [];
+  const own = existingRound?.match_id === match.id && existingRound.user_id === session.user.id ? existingRound : null;
+  const snapshot = rounds.find(r => r.user_id === session.user.id && r.match_id === match.id);
+  if ((own ?? snapshot)?.tee_id !== selectedTee.id || (snapshot && snapshot.tee_id !== selectedTee.id)) return null;
+  return playerMatchStrokes(segment, session.user.id,
+    own && !snapshot ? [...rounds, own] : rounds,
+    currentCourse()?.tees ?? []);
 }
 
 function updateSummary() {
@@ -1104,8 +1111,8 @@ function updateSummary() {
   segmentSummaries.replaceChildren();
   for (const segment of segments) {
     const segmentScores = completed.filter(score => score.hole_number >= segment.start_hole && score.hole_number <= segment.end_hole);
-    const handicapAllowance = segment.scoring_mode === 'net' ? `${Number(segment.handicap_allowance)}% allowance` : 'No handicap allowance';
-    const subtotal = courseHandicap === null ? null : segmentScores.reduce((total, score) => {
+
+    const subtotal = segment.scoring_mode === 'net' && courseHandicap === null ? null : segmentScores.reduce((total, score) => {
       const hole = holes.find(item => item.hole_number === score.hole_number);
       return total + scoreIndividualHoleForSegment({
         grossScore: score.gross_score,
@@ -1116,16 +1123,15 @@ function updateSummary() {
     }, 0);
     const summary = element('div', 'stat-item segment-adjusted-subtotal');
     summary.append(
-      element('small', '', formatSegmentLabel({
-        startHole: segment.start_hole,
-        endHole: segment.end_hole,
-        format: segment.format,
-        scoringMode: segment.scoring_mode,
-        handicapAllowance: segment.handicap_allowance,
-        pointValue: segment.point_value,
-      })),
-      element('strong', '', `${handicapAllowance} · Adjusted ${segmentScores.length && subtotal !== null ? subtotal : '—'}`),
+      element('small', '', memberSegmentLabel(segment)),
+      element('strong', '', `Personal ${segment.scoring_mode} ${segmentScores.length && subtotal !== null ? subtotal : '—'}`),
     );
+    if (matchStrokeRule(segment)) {
+      const strokes = yourMatchStrokes(segment);
+      const matchNet = strokes && segmentScores.reduce((total, s) => total + Number(s.gross_score) - strokes.get(s.hole_number), 0);
+      summary.append(' ', element('span', '', strokes ? `Your match net ${segmentScores.length ? matchNet : '—'}`
+        : 'Match strokes pending: all assigned round handicaps and matching tee stroke indexes are needed.'));
+    }
     segmentSummaries.append(summary);
   }
   const relation = gross - par;
@@ -1328,6 +1334,7 @@ function renderIndividualScorecard() {
   }
   emptyScorecard.hidden = true;
   scorecard.hidden = false;
+  const strokes = new Map(selectedIndividualSegments().flatMap(segment => [...(yourMatchStrokes(segment) ?? [])]));
   scorecard.replaceChildren(...holes.map(hole => {
     const row = document.createElement('div');
     row.className = 'hole-row';
@@ -1341,6 +1348,8 @@ function renderIndividualScorecard() {
         <button type="button" aria-label="Increase hole ${hole.hole_number} score">+</button>
       </div>`;
     const input = row.querySelector('input');
+    const received = strokes.get(Number(hole.hole_number));
+    if (received != null) row.querySelector('.hole-meta').append(element('span', '', `Match: ${received} stroke${received === 1 ? '' : 's'}`));
     input.dataset[current.locked ? 'cardSaved' : 'cardDraft'] = `individual:${matchSelect.value}:${hole.hole_number}`;
     input.readOnly = Boolean(current.locked) || selectedMatch()?.status === 'final';
     row.querySelectorAll('button').forEach(button => { button.disabled = input.readOnly; });
@@ -1386,15 +1395,35 @@ function redrawFromLedger(round) {
   redrawKeepingHoleDrafts(renderScorecard);
 }
 
+function playingTeeOptions(course) {
+  const match = selectedMatch();
+  const tournament = match && match.tournament_id === playerData?.tournament?.id ? playerData.tournament : null;
+  const squad = selectedScrambleSquad();
+  const startsAt = squad?.texas_scramble_sessions?.starts_at || match?.starts_at;
+  const whiteOnly = Boolean(squad) && (isCupFriday(startsAt) || (!startsAt && course?.name === 'Pinehurst No. 3'));
+  const official = uses2027TeeRules(tournament);
+  const choices = (course?.tees ?? []).filter(t => t.rating_category !== 'F' && (!official || !squad || hasTexasRating(t)) && allowedCupTee(tournament, t, {whiteOnly}));
+  return {choices, requiredWhite:official && whiteOnly};
+}
+
 function populateTees(course, teeId = '') {
-  teeSelect.replaceChildren(new Option('Select tees', ''));
-  for (const tee of (course?.tees ?? []).filter(tee => tee.rating_category !== 'F')) {
+  const {choices,requiredWhite} = playingTeeOptions(course);
+  const hint = requiredWhite && course && !choices.length ? 'No rated White tee available' : (requiredWhite ? 'Select White tees' : 'Select tees');
+  teeSelect.replaceChildren(new Option(hint, ''));
+  for (const tee of choices) {
     const category = tee.rating_category && tee.rating_category !== 'U' ? ` · ${tee.rating_category}` : '';
     const ratingState = tee.rating === null || tee.slope === null ? ' · Rating pending' : '';
     teeSelect.add(new Option(`${tee.name}${category} · ${tee.yardage || '—'} yards${ratingState}`, tee.id));
   }
+  // A locked scorecard shows what was actually played; do not silently substitute today's eligible tee.
+  const stored = existingRound?.tee_id || selectedScrambleSquad()?.texas_scramble_sessions?.tee_id;
+  if (teeId && teeId === stored && !choices.some(t => t.id === teeId)) {
+    const original = course?.tees?.find(t => t.id === teeId);
+    const option = new Option(original ? `${original.name} · saved tee` : 'Saved tee (not in current catalog)', teeId);
+    option.disabled = true; teeSelect.add(option);
+  }
   teeSelect.value = teeId;
-  selectedTee = course?.tees.find(tee => tee.id === teeId);
+  selectedTee = course?.tees.find(tee => tee.id === teeSelect.value);
   teeSelect.disabled = !course || Boolean(existingRound);
 }
 
@@ -1423,7 +1452,8 @@ courseSelect.addEventListener('change', () => {
 });
 
 teeSelect.addEventListener('change', trackScoreSave(async () => {
-  selectedTee = currentCourse()?.tees.find(tee => tee.id === teeSelect.value);
+  const {choices} = playingTeeOptions(currentCourse());
+  selectedTee = choices.find(tee => tee.id === teeSelect.value);
   const facts = document.querySelectorAll('#teeFacts b');
   facts[0].textContent = selectedTee?.rating ?? '—';
   facts[1].textContent = selectedTee?.slope ?? '—';

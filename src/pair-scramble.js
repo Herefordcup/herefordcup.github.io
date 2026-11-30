@@ -1,5 +1,5 @@
 import { el, button, field, select, pairNames } from './pair-scramble-dom.js?v=pair-scramble-1';
-import { planForm } from './pair-scramble-plan.js?v=pair-scramble-1';
+import { planForm } from './pair-scramble-plan.js?v=cup-rules-2027-1';
 import { renderPlay } from './pair-scramble-card.js?v=pair-scramble-1';
 import { editGross, historyPanel } from './pair-scramble-correction.js?v=pair-scramble-1';
 import { isEditionOrganizer } from './admin-helpers.js?v=competition-2027-1';

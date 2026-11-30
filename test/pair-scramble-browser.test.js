@@ -63,7 +63,7 @@ async function open(t,{actor=f.admin,mode='admin',tournamentId=f.tournament,cata
     const url=new URL(route.request().url());
     if(url.origin!==origin) return route.abort();
     if(url.pathname==='/') return route.fulfill({contentType:'text/html',body:'<!doctype html><meta name="viewport" content="width=device-width"><main id="host"></main>'});
-    if(!/^\/src\/(pair-scramble(?:-[a-z-]+)?|admin-helpers)\.js$/.test(url.pathname)) return route.abort();
+    if(!/^\/src\/(pair-scramble(?:-[a-z-]+)?|admin-helpers|cup-2027-rules)\.js$/.test(url.pathname)) return route.abort();
     try { return await route.fulfill({contentType:'text/javascript',body:await readFile(new URL(`..${url.pathname}`,import.meta.url),'utf8')}); }
     catch(e) { if(e.code==='ENOENT') return route.fulfill({status:404,body:'Not implemented'}); throw e; }
   });
@@ -106,8 +106,10 @@ test('empty cards never grant New match: check this edition, current role and op
 });
 
 test('organizer chooses four eligible roster entries; the form suggests only an actual White tee and requires a tie decision', async t=>{
-  const alternate = { id:'unrated-course',name:'Other links',tees:[{...courses[0].tees[0],id:'unrated',name:'White',rating:null},
-    {...courses[0].tees[0],id:'black',name:'Black'}, {...courses[0].tees[0],id:'bad-index',name:'Invalid',holes:Array(18).fill({hole_number:1,stroke_index:1})}] };
+  const alternateId='unrated-course', localTee={...courses[0].tees[0],course_id:alternateId};
+  const alternate = { id:alternateId,name:'Other links',tees:[{...localTee,id:'unrated',name:'White',rating:null},
+    {...localTee,id:'black',name:'Black'}, {...localTee,id:'bad-index',name:'Invalid',holes:Array(18).fill({hole_number:1,stroke_index:1})},
+    {...courses[0].tees[0],id:'wrong-course',name:'White'}] };
   const {page,calls}=await open(t,{catalog:[...courses,alternate]});
   assert.deepEqual(calls.toSorted(),['get_pair_scramble_cards','is_tournament_admin','legacy_editions','tournaments']);
   await page.getByRole('button',{name:'New match'}).click();

@@ -42,7 +42,7 @@ test('Friday runner drives both captain turns and publishes its reviewed editor 
   server = createServer(async (req, res) => {
     const path = new URL(req.url, 'http://localhost').pathname;
     if (path === '/') { res.setHeader('content-type','text/html'); return res.end('<!doctype html><meta charset="utf-8"><main></main>'); }
-    if (!/^\/src\/(captain-draft|admin-helpers|friday-tee-sheet(?:-[a-z]+)?)\.js$/.test(path)) { res.writeHead(404); return res.end(); }
+    if (!/^\/src\/(captain-draft|admin-helpers|cup-2027-rules|friday-tee-sheet(?:-[a-z]+)?)\.js$/.test(path)) { res.writeHead(404); return res.end(); }
     try { const js = await readFile(new URL('..'+path,import.meta.url)); res.setHeader('content-type','text/javascript'); res.end(js); }
     catch { res.writeHead(404); res.end(); }
   });

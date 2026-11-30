@@ -47,7 +47,7 @@ async function selectCatalogId(control, label, what) {
   await wait(`one catalog option: ${what}`, async () => await option.count() === 1);
   const id = await option.getAttribute('value');
   fact(/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(id), 'catalog selection carries a database ID');
-  await control.selectOption(id);
+  if (await control.inputValue()!==id) await control.selectOption(id);
   return id;
 }
 
@@ -57,7 +57,7 @@ export async function verifyFridayDocument(doc, expected, players, savedGroups) 
   fact(await doc.locator('[data-friday-row]').count() === expected.groups.length, 'both rounds contain exactly the reviewed groups');
   for (const g of expected.groups) {
     const row = doc.locator(`[data-friday-row="${g.kind}"]`).filter({has:doc.page().getByRole('heading',{name:g.clock,exact:true})});
-    const rule = g.kind==='texas' ? '4 selected drives per player.' : 'Tied nine: split, ½ point per side.';
+    const rule = g.kind==='texas' ? 'At least 4 selected drives per player.' : 'Tied nine: split, ½ point per side.';
     fact(await row.count() === 1 && await row.isVisible(), 'one visible card at the reviewed Eastern time');
     const lines = [`${venues[g.kind]} · White tees`];
     for (const [side,ids] of [['Blue',g.blue],['White',g.white]]) if (ids.length) lines.push(`${side}: ${ids.map(id=>names.get(id)).join(' & ')}`);
@@ -67,18 +67,30 @@ export async function verifyFridayDocument(doc, expected, players, savedGroups) 
   }
 }
 
-export async function reviewFridaySheet(box, players) {
+export async function reviewFridaySheet(box, players, official = false) {
   const groups = fridayGroups(players), ids = {};
   await visible('organizer can edit the completed draft field',box.locator('[data-friday-editor]'));
-  await box.locator('[name=friday-date]').fill(date);
+  const dateField=box.locator('[name=friday-date]');
+  if(await dateField.inputValue()!==date) await dateField.fill(date);
   for (const kind of ['texas','pairs']) {
     await box.locator(`[data-friday-action="show-${kind}"]`).click();
     const round = box.locator(`[data-friday-round="${kind}"]`);
     const course = await selectCatalogId(round.locator('[name=course]'),kind==='texas' ? /^Pinehurst No\. 3(?: · suggested)?$/ : /^Pinehurst No\. 4(?: · suggested)?$/,venues[kind]);
-    const tee = await selectCatalogId(round.locator('[name=tee]'),/^White · Men · \d+(?:\.\d+)? \/ \d+(?: · suggested)?$/,'rated men’s White tee');
+    const teeControl=round.locator('[name=tee]');
+    const whiteLabel=official ? /^White(?: tees?)?\b.*\bMen\b.*\d+(?:\.\d+)? \/ \d+\b/i : /^White · Men · \d+(?:\.\d+)? \/ \d+(?: · suggested)?$/;
+    const tee = await selectCatalogId(teeControl,whiteLabel,'rated men’s White tee');
+    if (official) {
+      const available=await teeControl.locator('option:enabled').evaluateAll(nodes=>nodes.map(n=>n.value).filter(Boolean));
+      fact(same(available,[tee]),'only the rated White tee is available for this Friday round');
+    }
     ids[kind] = {course_id:course, tee_id:tee};
     await round.locator('[name=confirmed]').check();
-    if (kind==='texas') await round.locator('[name=required_tee_shots]').fill('4');
+    if (official) {
+      // Fixed rules may be read-only fields or plain text. Review and the independent
+      // native-card readback below must still show both rules, without us setting them.
+      const field=round.locator(kind==='texas'?'[name=required_tee_shots]':'[name=tie_rule]');
+      if (await field.count()) fact(await field.inputValue()===(kind==='texas'?'4':'split'),'the official Friday rule is already set');
+    } else if (kind==='texas') await round.locator('[name=required_tee_shots]').fill('4');
     else await round.locator('[name=tie_rule]').selectOption('split');
     const inRound = groups.filter(g=>g.kind===kind);
     fact(await round.locator('[data-friday-group]').count()===inRound.length,'exact group count for the drafted field');
@@ -279,7 +291,7 @@ async function noAwards(f,p,events) {
     skills.tournament_id===f.tournament.id && skills.contests.length===0,'planning awarded nothing and created no skills result');
 }
 
-async function publishFromEditor(f,p) {
+export async function publishFromEditor(f,p) {
   const edition = f.tournament.id, page = p.organizer, box = slot(page,'friday');
   const requests = [];
   const observe = r => {
@@ -287,7 +299,7 @@ async function publishFromEditor(f,p) {
   };
   page.on('request',observe);
   try {
-    const expected = await reviewFridaySheet(box,f.players);
+    const expected = await reviewFridaySheet(box,f.players,f.rulesLane);
     const before = await readFridayEvidence(page,edition);
     fact(before.readback.tournament_id===edition && before.readback.sheet===null && !before.matches.length && !before.squads.length && !before.pairs.length && !requests.length,
       'preview did not publish or create a native match');

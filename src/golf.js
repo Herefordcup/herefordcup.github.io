@@ -25,10 +25,14 @@ export function handicapStrokesForHole(courseHandicap, strokeIndex) {
   return strokesGiven ? -strokesGiven : 0;
 }
 
-export function netScore(grossScore, courseHandicap, strokeIndex) {
+function positiveGross(grossScore) {
   const gross = Number(grossScore);
   if (!Number.isFinite(gross) || gross < 1) throw new RangeError('Gross score must be positive');
-  return gross - handicapStrokesForHole(courseHandicap, strokeIndex);
+  return gross;
+}
+
+export function netScore(grossScore, courseHandicap, strokeIndex) {
+  return positiveGross(grossScore) - handicapStrokesForHole(courseHandicap, strokeIndex);
 }
 
 export function scoreIndividualHoleForSegment({ grossScore, strokeIndex, courseHandicap, segment }) {
@@ -42,26 +46,35 @@ export function scoreIndividualHoleForSegment({ grossScore, strokeIndex, courseH
   return netScore(grossScore, allowedHandicap, strokeIndex);
 }
 
-export function scoreMatchHole({ format, scoringMode, strokeIndex, players, handicapAllowance = 100 }) {
+// Compute each allowance first, then play off the lowest rounded handicap in THIS lineup.
+export function relativePlayingHandicaps(courseHandicaps, handicapAllowance) {
+  const allowance = Number(handicapAllowance);
+  if (handicapAllowance == null || handicapAllowance === '' || !Number.isFinite(allowance) || allowance < 0 || allowance > 100) throw new Error('Handicap allowance must be 0 through 100 percent');
+  const allowed = courseHandicaps.map(h => {
+    if (h == null || h === '' || !Number.isFinite(Number(h))) throw new Error('A course handicap is required for every player');
+    return Math.round(Number(h) * allowance / 100);
+  });
+  const low = Math.min(...allowed);
+  return allowed.map(h => h - low);
+}
+
+export function matchStrokesForHole(relativeHandicap, strokeIndex, matchStrokeCap) {
+  const received = handicapStrokesForHole(relativeHandicap, strokeIndex);
+  return matchStrokeCap === 1 ? Math.min(received, 1) : received;
+}
+
+export function scoreMatchHole({ format, scoringMode, strokeIndex, players, handicapAllowance = 100, matchStrokeCap = null }) {
   if (!['singles', 'fourball', 'foursomes', 'scramble', 'shamble', 'chapman'].includes(format)) throw new Error('Unsupported match format');
   if (!['gross', 'net'].includes(scoringMode)) throw new Error('Unsupported scoring mode');
   if (!Array.isArray(players) || players.length < 2) throw new Error('At least two scores are required');
-  const allowance = Number(handicapAllowance);
-  if (!Number.isFinite(allowance) || allowance < 0 || allowance > 100) throw new Error('Handicap allowance must be 0 through 100 percent');
-  const allowedHandicap = player => Math.round((Number(player.courseHandicap) || 0) * allowance / 100);
-
-  const baseline = scoringMode === 'net'
-    ? Math.min(...players.map(allowedHandicap))
-    : 0;
+  const playing = scoringMode === 'net' ? relativePlayingHandicaps(players.map(p => p.courseHandicap), handicapAllowance) : [];
+  const cap = ['singles', 'fourball'].includes(format) ? matchStrokeCap : null;
 
   const teamScores = { cardinal: [], silver: [] };
-  for (const player of players) {
+  for (const [i, player] of players.entries()) {
     if (!teamScores[player.team]) throw new Error('Every score requires a valid team');
-    const adjustedHandicap = scoringMode === 'net'
-      ? Math.max(0, allowedHandicap(player) - baseline)
-      : 0;
     const score = scoringMode === 'net'
-      ? netScore(player.gross, adjustedHandicap, strokeIndex)
+      ? positiveGross(player.gross) - matchStrokesForHole(playing[i], strokeIndex, cap)
       : Number(player.gross);
     teamScores[player.team].push(score);
   }

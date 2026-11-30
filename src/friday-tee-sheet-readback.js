@@ -1,4 +1,4 @@
-import { matchesReview } from './friday-tee-sheet-model.js?v=weekend-flow-1';
+import { matchesReview } from './friday-tee-sheet-model.js?v=cup-rules-2027-1';
 
 // The saved sheet and any received receipt were validated by readSheet for this edition.
 export function verifiedAttempt(sheet,attempt) {

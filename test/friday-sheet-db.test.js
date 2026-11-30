@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { randomUUID } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 import { createMixedEntryFixture } from '../scripts/e2e/mixed-entry-fixture.mjs';
 import { playExistingFormats } from '../scripts/e2e/competition-ledger-fixture.mjs';
 
@@ -118,6 +118,28 @@ async function actorSQL(tx, actor) {
 
 // Read the durable jobs (including IDs, keys and full-precision timestamps), never claim them.
 const notificationJobs = async f => (await f.rows('select to_jsonb(j) as job from public.notification_jobs j order by id')).map(r => r.job);
+
+test('new 2027 planning rules never reinterpret an already published Friday sheet or replay its reminders', async t => {
+  const f=await field(t,{throughMigration:48}), blue=f.blueSide.slice(0,2), white=f.whiteSide.slice(0,2);
+  await f.db.query("update public.tournaments set edition_year=2027,slug='hereford-cup-2027' where id=$1",[f.tournament]);
+  await f.db.query('update public.profiles set handicap_index=0 where id=any($1)',[blue.concat(white)]);
+  const draft=await f.draft({cap:2}), request=randomUUID();
+  const payload={...f.layout(),groups:[slot('texas','08:00',blue,[]),slot('texas','08:12',[],white),slot('pairs','13:40',blue,white)]};
+  payload.texas.required_tee_shots=1;payload.pairs.tie_rule='no_award';
+  const saved=await f.publish(payload,draft.version,request),native=await nativeGroups(f);
+  await f.call(blue[0],"select public.submit_pair_scramble_gross($1,$2,1,'cardinal',1,5) as value",[f.tournament,native.pairs[0].card_id]);
+  const ledger=async()=>f.rows('select id,hole,gross,submitted_by,revision from public.pair_scramble_scores order by id');
+  const previouslyPlayed=await ledger(),publishedCards=await nativeGroups(f),jobs=await notificationJobs(f),all=await counts(f);
+  assert.equal(previouslyPlayed.length,1);assert.equal(saved.sheet.texas.required_tee_shots,1);assert.equal(saved.sheet.pairs.tie_rule,'no_award');
+  const dir=new URL('../supabase/migrations/',import.meta.url),upgrade=(await readdir(dir)).filter(n=>/^(049|050|051|052)_.*\.sql$/.test(n)).sort();
+  assert.deepEqual(upgrade.map(n=>n.slice(0,3)),['049','050','051','052']);
+  for(const name of upgrade)await f.db.exec(await readFile(new URL(name,dir),'utf8'));
+  assert.deepEqual(await f.read(white[1]),saved,'players see the original receipt');
+  assert.deepEqual(await f.publish(payload,draft.version,request),saved,'a lost acknowledgement replays the original decision, not a new layout');
+  assert.deepEqual(await nativeGroups(f),publishedCards);
+  assert.deepEqual(await ledger(),previouslyPlayed);assert.deepEqual(await counts(f),all);
+  assert.deepEqual(await notificationJobs(f),jobs,'install and identical replay do not enqueue, cancel, or dispatch reminders');
+});
 
 // Refuse in the afternoon planner, after the morning matches and their jobs were inserted.
 async function refusePairInsert(f, publish) {

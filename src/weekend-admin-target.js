@@ -130,8 +130,8 @@ export function openWeekendTarget(root,target) {
 }
 
 const nativeModules = {
-  pairs: () => import('./pair-scramble.js?v=weekend-flow-1'),
-  skills: () => import('./skills-contests.js?v=weekend-flow-1'),
+  pairs: () => import('./pair-scramble.js?v=cup-rules-2027-1'),
+  skills: () => import('./skills-contests.js?v=cup-rules-2027-1'),
 };
 function nativeControl(host,target) {
   if (target.pair) {

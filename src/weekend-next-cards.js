@@ -1,5 +1,5 @@
 import { formatHomeDate } from './home.js?v=itinerary-1';
-import { individualEntryBlockReason } from './formats.js?v=handicap-scoring-1';
+import { individualEntryBlockReason } from './formats.js?v=cup-rules-2027-1';
 
 const playable = status => status === 'live' || status === 'scheduled';
 const sideKey = { cardinal: 'blue', silver: 'white' };
@@ -7,7 +7,7 @@ const validSide = side => side === 'cardinal' || side === 'silver';
 const posted = rows => rows?.some(row => row.count > 0);
 const matchFields = `user_id,team,matches!inner(id,tournament_id,name,starts_at,status,format,scoring_mode,course_id,courses(name),
   match_players(user_id,team),rounds(scores!scores_round_id_fkey(count)),
-  match_segments(status,start_hole,end_hole,format,scoring_mode,handicap_allowance,point_value,entry_mode,match_segment_players(user_id,side,profiles(display_name)),match_hole_outcomes(count)),
+  match_segments(status,start_hole,end_hole,format,scoring_mode,handicap_allowance,match_stroke_cap,point_value,entry_mode,match_segment_players(user_id,side,profiles(display_name)),match_hole_outcomes(count)),
   texas_scramble_squads!texas_scramble_squads_match_id_fkey(id,match_id,session_id,side,status,texas_scramble_sessions(id,tournament_id,course_id,tee_id,status),
     texas_scramble_squad_players!texas_scramble_squad_players_squad_id_fkey(squad_id,user_id),texas_scramble_hole_scores(count)))`;
 
@@ -35,7 +35,7 @@ export async function readWeekendCards(client, edition, userId, readSheet) {
 export async function readWeekendMatch(client, target, userId) {
   const { cardId, edition, kind } = target;
   const { data: row, error } = await client.from('match_players').select(`user_id,team,matches!inner(*,courses(name),
-    match_players(user_id,team,profiles(display_name)),rounds(*,scores!scores_round_id_fkey(*)),
+    match_players(user_id,team,profiles(display_name)),rounds(*,scores!scores_round_id_fkey(*)),match_handicaps:rounds(match_id,user_id,tee_id,course_handicap),
     match_segments(*,match_segment_players(*,profiles(display_name)),match_hole_outcomes(*)),
     texas_scramble_squads!texas_scramble_squads_match_id_fkey(*,texas_scramble_sessions(*),
       texas_scramble_squad_players!texas_scramble_squad_players_squad_id_fkey(*,profiles(display_name)),texas_scramble_hole_scores(*)))`)

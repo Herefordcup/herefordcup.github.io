@@ -1,4 +1,6 @@
 // Standalone authenticated workspace. The database, not this leaderboard, settles the Cup.
+import { isCup2027 } from './cup-2027-rules.js?v=cup-rules-2027-1';
+
 const kinds = { long_drive: 'Long Drive', cradle: 'The Cradle' };
 const stages = { qualifying: 'Qualifying', elimination: 'Elimination / knockout', final: 'Final', tiebreak: 'Tie-break / chip-off' };
 const places = ['1st', '2nd', '3rd'];
@@ -133,27 +135,58 @@ function entryForm(form, event, roster, submit) {
   }, 'Entry removed.'); };
 }
 
-function podiumForm(form, event, roster, submit, readTeams) {
+function awardSettings(form, kind, fixed, onTreatmentChange) {
+  if (fixed) {
+    form.append(el('p','This podium counts toward the 2027 Cup once confirmed. Fixed awards for each finisher’s team: 1st: 1 point, 2nd: 0.5, 3rd: 0.5.'));
+    return { counted: () => true, readPoints: () => [1, 0.5, 0.5] };
+  }
+  const cup = pick('cup_choice', [['','Choose whether it counts'], ['count','Counts toward the Cup'], ['no_count','Does not count · 0 / 0 / 0']]);
+  const presets = kind === 'cradle' ? ['1.5/1/0.5','1/0.5/0.5'] : ['1/0.5/0.5'];
+  const preset = pick('point_preset', [['','Choose an allocation'], ...presets.map(v=>[v, v.replaceAll('/',' / ')]), ['custom','Custom points']]);
+  const points = places.map((_,i) => {const n = input(`points_${i+1}`,'number'); n.min='0'; n.max='1000'; n.step='0.5'; n.required=true; return n;});
+  cup.required=true;
+  form.append(grid(label('Cup treatment',cup),label('Points choice (1st / 2nd / 3rd)',preset)),grid(...points.map((p,i) => label(`${places[i]} points`,p))));
+  const counted = () => cup.value==='count';
+  function setPoints() {
+    show(preset,counted()); preset.required=counted();
+    const values=cup.value==='no_count' ? ['0','0','0'] : presets.includes(preset.value) ? preset.value.split('/') : ['','',''];
+    points.forEach((n,i)=>{n.value=values[i]; n.readOnly=!(counted() && preset.value==='custom');});
+  }
+  cup.onchange=()=>{preset.value=''; setPoints(); onTreatmentChange();}; preset.onchange=setPoints; setPoints();
+  return {
+    counted,
+    readPoints() {
+      const values=points.map(p=>p.valueAsNumber);
+      if (!cup.value || (counted() && !preset.value) || values.some(v=>!Number.isFinite(v) || v<0 || v>1000 || !Number.isInteger(2*v))) throw new Error('Choose three explicit nonnegative half-point amounts.');
+      return values;
+    },
+    restore(previous) {
+      cup.value=previous.counts_for_cup ? 'count' : 'no_count';
+      const allocation=previous.podium.map(p=>p.points).join('/');
+      preset.value=previous.counts_for_cup ? (presets.includes(allocation) ? allocation : 'custom') : '';
+      setPoints(); previous.podium.forEach((p,i)=>{points[i].value=String(p.points);});
+    },
+  };
+}
+
+function podiumForm(form, event, roster, submit, readTeams, fixed) {
   const qualified = new Set(event.entries.filter(e => e.stage === 'qualifying' && hasMark(e)).map(e => e.player_id));
   const entrants = rows => rows.filter(p => qualified.has(p.id) && (p.status === undefined || p.status === 'active'));
   let eligible = entrants(roster);
   const choices = () => [['','Choose entrant'], ...eligible.map(p => [p.id,`${p.name} · ${side(p.team)}`])];
   const players = places.map((_,i) => pick(`place_${i+1}`, choices()));
-  const cup = pick('cup_choice', [['','Choose whether it counts'], ['count','Counts toward the Cup'], ['no_count','Does not count · 0 / 0 / 0']]);
-  const presets = event.kind === 'cradle' ? ['1.5/1/0.5','1/0.5/0.5'] : ['1/0.5/0.5'];
-  const preset = pick('point_preset', [['','Choose an allocation'], ...presets.map(v=>[v, v.replaceAll('/',' / ')]), ['custom','Custom points']]);
-  const points = places.map((_,i) => {const n = input(`points_${i+1}`,'number'); n.min='0'; n.max='1000'; n.step='0.5'; n.required=true; return n;});
-  const reason = note('decision_note'); reason.required=true; cup.required=true;
+  const reason = note('decision_note'); reason.required=true;
   const confirm = button('Confirm podium','submit'), teamStatus = el('span'), retry = button('Retry team check');
   teamStatus.setAttribute('aria-live','polite'); retry.hidden=true;
   const box = form.parentElement;
   let request=0, checking=false, verified=false;
   form.append(el('p','Select the actual finishers after qualifying and elimination play. Nothing here is chosen from the leaderboard.'),
-    grid(...players.map((p,i) => label(`${places[i]} place`,p))), grid(label('Cup treatment',cup),label('Points choice (1st / 2nd / 3rd)',preset)),
-    grid(...points.map((p,i) => label(`${places[i]} points`,p))),label('Placing / tie-break decision (visible to members)',reason),teamStatus,retry,confirm);
+    grid(...players.map((p,i) => label(`${places[i]} place`,p))));
+  const awards=awardSettings(form,event.kind,fixed,()=>{invalidateTeams(); void checkTeams();});
+  form.append(label('Placing / tie-break decision (visible to members)',reason),teamStatus,retry,confirm);
   const assigned = id => eligible.some(p => p.id===id && ['cardinal','silver'].includes(p.team));
   function restrictPlayers() {
-    const counted=cup.value==='count';
+    const counted=awards.counted();
     confirm.disabled=counted && !verified;
     for (const p of players) {
       p.required = true; p.disabled=confirm.disabled;
@@ -166,7 +199,7 @@ function podiumForm(form, event, roster, submit, readTeams) {
     ++request; checking=false; verified=false; retry.hidden=true; teamStatus.textContent=''; restrictPlayers();
   }
   async function checkTeams() {
-    if (verified || checking || cup.value!=='count' || !box.open || !form.isConnected) return;
+    if (verified || checking || !awards.counted() || !box.open || !form.isConnected) return;
     const current=++request;
     checking=true; verified=false; restrictPlayers(); retry.hidden=true; teamStatus.textContent='Checking current teams…';
     try {
@@ -187,32 +220,23 @@ function podiumForm(form, event, roster, submit, readTeams) {
   }
   box.addEventListener('toggle',()=>{ if (box.open) void checkTeams(); else invalidateTeams(); });
   retry.onclick=checkTeams;
-  function setPoints() {
-    const counted=cup.value==='count'; show(preset,counted); preset.required=counted;
-    const values=cup.value==='no_count' ? ['0','0','0'] : presets.includes(preset.value) ? preset.value.split('/') : ['','',''];
-    points.forEach((n,i)=>{n.value=values[i]; n.readOnly=!(counted && preset.value==='custom');});
-  }
-  cup.onchange=()=>{preset.value=''; setPoints(); invalidateTeams(); void checkTeams();}; preset.onchange=setPoints;
-  for(const p of players) p.onchange=restrictPlayers; setPoints(); restrictPlayers();
+  for(const p of players) p.onchange=restrictPlayers; restrictPlayers();
   const previous=event.previous_decision;
   if(previous?.state==='confirmed' && previous.podium?.length===3) {
-    const use=button('Use previous podium for review');
+    const use=button(fixed ? 'Use previous finishers for review' : 'Use previous podium for review');
     const summary=previous.podium.map(p=>`${places[p.place-1]}: ${p.display_name} (${p.points})`).join(' · ');
     form.prepend(el('p',`Withdrawn decision: ${summary}. ${previous.decision_note}`),use);
     use.onclick=()=>{
-      cup.value=previous.counts_for_cup ? 'count' : 'no_count';
-      const allocation=previous.podium.map(p=>p.points).join('/');
-      preset.value=previous.counts_for_cup ? (presets.includes(allocation) ? allocation : 'custom') : '';
-      setPoints();
-      previous.podium.forEach((p,i)=>{players[i].value=eligible.some(x=>x.id===p.player_id) ? p.player_id : ''; points[i].value=String(p.points);});
+      awards.restore?.(previous);
+      previous.podium.forEach((p,i)=>{players[i].value=eligible.some(x=>x.id===p.player_id) ? p.player_id : '';});
       invalidateTeams(); void checkTeams(); reason.value=''; reason.focus();
     };
   }
 
   form.onsubmit=e=>{e.preventDefault(); submit('confirm_skills_podium',()=>{
-    const ids=players.map(p=>p.value), counted=cup.value==='count', values=points.map(p=>p.valueAsNumber);
+    const ids=players.map(p=>p.value), counted=awards.counted();
     if (counted && !verified) throw new Error('Check current teams before confirming the podium.');
-    if (!cup.value || (counted && !preset.value) || values.some(v=>!Number.isFinite(v) || v<0 || v>1000 || !Number.isInteger(2*v))) throw new Error('Choose three explicit nonnegative half-point amounts.');
+    const values=awards.readPoints();
     if(new Set(ids).size!==3 || ids.some(id=>!eligible.some(p=>p.id===id) || (counted && !assigned(id)))) throw new Error('Choose three distinct eligible entrants.');
     if(!reason.value.trim()) throw new Error('Explain the placings and any tie-break decision.');
     return {podium_players:ids, counts_for_cup:counted, place_points:values, decision_note:reason.value.trim()};
@@ -239,7 +263,7 @@ function matchesWrite(name, saved, fields) {
 // first scoped snapshot (or a visible error); aborted/replaced mounts cannot write.
 export async function mount(container, ctx) {
   if (ctx.signal?.aborted) return;
-  const id=ctx.tournament?.id, group=`skills-tools-${++instance}`;
+  const id=ctx.tournament?.id, fixed=isCup2027(ctx.tournament), group=`skills-tools-${++instance}`;
   const shell=el('section',null,'skills-contests'), body=el('div'), content=el('div'), status=el('p');
   const refresh=button('Refresh results'), choose=pick('contest_kind',Object.entries(kinds)), rail=el('div',null,'sk-rail');
   rail.append(label('Contest',choose),refresh); status.setAttribute('role','status'); status.tabIndex=-1;
@@ -336,7 +360,9 @@ export async function mount(container, ctx) {
       ? 'Three qualifying drives per player. The top 10 seed the knockout bracket; the top 5 reach the final. Each knockout round allows three drives. Record the results before confirming places.'
       : 'Seven qualifying holes of the twelve, lowest total first. The top 6 advance to elimination; use a chip-off to break ties. Record the outcome before confirming places.'));
     if(!event) {
-      content.append(el('p','Not started. No Cup points or completion requirement.'));
+      content.append(el('p',fixed && kind==='long_drive'
+        ? 'Long Drive is optional. If there is no time to play, leave it unstarted. It earns no Cup points and does not hold up tournament completion.'
+        : 'Not started. No Cup points or completion requirement.'));
       if(editable()){const start=button(`Start ${kinds[kind]}`); content.append(start); start.onclick=()=>mutate(start,null,'start_skills_contest',()=>({contest_kind:kind}),'Contest started.');}
       return;
     }
@@ -349,10 +375,13 @@ export async function mount(container, ctx) {
       }
       if(event.state==='running') {
         tool('entry','Record or correct an entry',(f,submit)=>entryForm(f,event,roster(),submit));
-        tool('podium','Confirm podium & points',(f,submit)=>podiumForm(f,event,roster(),submit,readPodiumTeams));
+        tool('podium','Confirm podium & points',(f,submit)=>podiumForm(f,event,roster(),submit,readPodiumTeams,fixed));
         tool('end','End without a podium',(f,submit)=>{
           const why=note('decision_note'); why.required=true;
-          f.append(el('p','Use only if no podium will be awarded. This ends the contest at 0 / 0 / 0 Cup points.'),label('Reason (visible to members)',why),button('End contest · 0 / 0 / 0','submit'));
+          const help = fixed && kind==='long_drive'
+            ? 'If time runs out before a podium is decided, end Long Drive here. Neither team earns Cup points. There is no need to enter finishers.'
+            : 'Use only if no podium will be awarded. This ends the contest at 0 / 0 / 0 Cup points.';
+          f.append(el('p',help),label('Reason (visible to members)',why),button('End contest · 0 / 0 / 0','submit'));
           f.onsubmit=e=>{e.preventDefault(); submit('end_skills_without_points',()=>({place_points:[0,0,0],decision_note:why.value.trim()}),'Contest ended without points.');};
         });
       } else tool('reopen','Correct a confirmed decision',(f,submit)=>{

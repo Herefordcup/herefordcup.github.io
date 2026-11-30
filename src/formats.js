@@ -29,12 +29,12 @@ export function individualEntryBlockReason(segments = []) {
   return 'Scramble, Foursomes, and Chapman require a team-score scorecard and cannot be started in individual score entry.';
 }
 
-export function validateSegments(segments = []) {
+export function validateSegments(segments = [], { startHole = 1, endHole = 18 } = {}) {
   const errors = [];
   if (!segments.length) return ['Add at least one match segment.'];
 
   const ordered = [...segments].sort((a, b) => Number(a.startHole) - Number(b.startHole));
-  let expectedStart = 1;
+  let expectedStart = startHole;
 
   for (const [index, segment] of ordered.entries()) {
     const label = `Segment ${index + 1}`;
@@ -81,6 +81,6 @@ export function validateSegments(segments = []) {
     }
   }
 
-  if (expectedStart <= 18) errors.push(`Segments leave a gap from hole ${expectedStart} through 18.`);
+  if (expectedStart <= endHole) errors.push(`Segments leave a gap from hole ${expectedStart} through ${endHole}.`);
   return [...new Set(errors)];
 }

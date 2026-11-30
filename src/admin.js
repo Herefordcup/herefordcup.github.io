@@ -1,12 +1,14 @@
-import { validateSegments } from './formats.js';
+import { validateSegments } from './formats.js?v=cup-rules-2027-1';
+import { bindCupNine, cupNineError, cupPlanApplies, cupPlanHelp, newCupNine, singleNineBounds } from './match-planning.js?v=cup-rules-2027-1';
 import { onFileHandicap } from './profile-handicap.js?v=weekend-flow-1';
-import { installCompetitionTools, readCompetitionPlayers, readCompetitionSummary } from './competition-hub.js?v=weekend-flow-1';
-import { readWeekendTarget, checkWeekendTarget, openWeekendTarget, verifyRetainedTarget, verifyNativeTarget, pinAdminData, adminCompetitionRoutes, unavailable } from './weekend-admin-target.js?v=weekend-flow-1';
+import { installCompetitionTools, readCompetitionPlayers, readCompetitionSummary } from './competition-hub.js?v=cup-rules-2027-1';
+import { readWeekendTarget, checkWeekendTarget, openWeekendTarget, verifyRetainedTarget, verifyNativeTarget, pinAdminData, adminCompetitionRoutes, unavailable } from './weekend-admin-target.js?v=cup-rules-2027-1';
 import { selectActiveTournament } from './member.js?v=member-role-1';
 import { scrambleLocalStart, scrambleLockReason } from './texas-scramble-planner.js?v=compact-scorecard-1';
+import { isCup2027 as uses2027TexasRules, allowedCupTee, hasTexasRating, isCupFriday } from './cup-2027-rules.js?v=cup-rules-2027-1';
 import { applyMemberCardVisibility, createMutationGate, easternDateTimeInput, easternDateTimeToIso, filterActiveMemberships, isEditionOrganizer, isPublishedArchive, moveFocusFromFilteredCard, optionalNumber, renameMatchPlanPayload, segmentPlayerFromMembership, segmentPlayerOptions, tournamentCompletionReadiness, tournamentTeamLabel } from './admin-helpers.js?v=competition-2027-1';
 import { summarizeLegacyLedger } from './legacy-ledger.js?v=legacy-ledger-2';
-import { deriveSegmentResult } from './match-results.js?v=compact-scorecard-1';
+import { deriveSegmentResult, matchStrokeRule } from './match-results.js?v=cup-rules-2027-1';
 import { formatMatchStatus } from './scoring.js';
 import { createScorecardList, readScorecardRounds, sameSubmittedHole } from './admin-scorecard.js?v=compact-scorecard-1';
 import { createCorrectionEditor, isSharedSegment, renderTeamCorrectionAudits, submittedEntries, teamValue } from './team-correction-editor.js?v=compact-scorecard-1';
@@ -43,7 +45,7 @@ import {
   uploadLegacyPhoto,
   updateCommentaryStatus,
   updateCommentaryText,
-} from './supabase.js?v=weekend-flow-1';
+} from './supabase.js?v=cup-rules-2027-1';
 
 const courseForm = document.querySelector('#courseForm');
 const holesContainer = document.querySelector('#adminHoles');
@@ -202,7 +204,16 @@ function renumberSegments() {
   });
 }
 
-function addSegment(segment = {}) {
+const planTournament = () => adminData.tournaments.find(t => t.id === activeTournamentId());
+const editingCupPlan = () => cupPlanApplies(planTournament(), editingMatch);
+
+function addSegment(segment) {
+  const cupPlan = editingCupPlan();
+  const starts = [...segmentRows.querySelectorAll('[name="startHole"]')].map(input => Number(input.value));
+  const availableNine = [1, 10].find(start => !starts.includes(start));
+  if (cupPlan && !segment && !availableNine) return;
+  const insertFront = cupPlan && !segment && availableNine === 1;
+  segment ??= cupPlan ? newCupNine(availableNine) : {};
   const card = segmentTemplate.content.firstElementChild.cloneNode(true);
   if (segment.id) savedSegments.set(card, segment);
   card.querySelector('[name="startHole"]').value = segment.start_hole ?? 1;
@@ -220,6 +231,7 @@ function addSegment(segment = {}) {
   const points = card.querySelector('[name="pointValue"]');
   if (segment.id) points.min = points.step = '0.01'; // Existing plans can contain hundredths, not just quarter points.
   points.value = segment.point_value ?? 1;
+  if (cupPlan && !nameOnlyAtOpen) bindCupNine(card, availableNine ?? 1);
   const playerGrid = card.querySelector('.segment-player-grid');
   for (let slot = 1; slot <= 4; slot += 1) {
     playerGrid.append(createPlayerSlot(slot, segment.match_segment_players?.find(player => player.playing_order === slot)));
@@ -227,8 +239,9 @@ function addSegment(segment = {}) {
   card.querySelector('.remove-segment').addEventListener('click', () => {
     card.remove();
     renumberSegments();
+    renderMatchPlanAccess();
   });
-  segmentRows.append(card);
+  if (insertFront) segmentRows.prepend(card); else segmentRows.append(card);
   renumberSegments();
 }
 
@@ -262,6 +275,8 @@ function openMatchPlan({ keepNewDetails = false } = {}) {
   segmentRows.replaceChildren();
   if (editingMatch) {
     [...editingMatch.match_segments].sort((a, b) => a.segment_number - b.segment_number).forEach(addSegment);
+  } else if (editingCupPlan()) {
+    [1, 10].map(newCupNine).forEach(addSegment);
   } else {
     addSegment({ start_hole: 1, end_hole: 9, format: 'fourball', point_value: 0.5 });
     addSegment({ start_hole: 10, end_hole: 18, format: 'foursomes', point_value: 0.5 });
@@ -298,8 +313,9 @@ function renderMatchPlanAccess() {
   for (const control of [fields.session, fields.startsAt, fields.courseId, document.querySelector('#addSegment'), ...segmentRows.children]) {
     control.disabled = locked || matchPlanSaving;
   }
+  if (editingCupPlan() && segmentRows.children.length >= 2) document.querySelector('#addSegment').disabled = true;
   matchPlanState.textContent = reason || (locked
-    ? 'Only the match name can be changed after play is recorded.' : '');
+    ? 'Only the match name can be changed after play is recorded.' : editingCupPlan() ? cupPlanHelp : '');
 }
 
 function collectSegments() {
@@ -471,6 +487,18 @@ function collectTexasScramblePlan(tournamentId, session) {
   const localStart = data.get('startsAt');
   // An unchanged wall clock must retain seconds and the correct instant on a DST overlap.
   const startsAt = session && localStart === scrambleLocalStart(session.starts_at) ? session.starts_at : easternDateTimeToIso(localStart);
+  const tournament = adminData.tournaments.find(t => t.id === tournamentId);
+  if (uses2027TexasRules(tournament)) {
+    const changeRules = !session || Number(data.get('requiredTeeShots')) !== session.required_tee_shots;
+    if (changeRules && Number(data.get('requiredTeeShots')) !== 4) throw new Error('The 2027 Texas Scramble requires four selected drives from every player.');
+    if (teeId && (writeTee || startsAt !== session?.starts_at)) {
+      const course = adminData.courses.find(c => c.id === courseId);
+      const tee=course?.tees.find(t => t.id === teeId);
+      if (!hasTexasRating(tee) || !allowedCupTee(tournament, tee, {whiteOnly:isCupFriday(startsAt)})) {
+        throw new Error('Choose rated White tees for Friday Texas Scramble, or an eligible non-Blue tee on another day.');
+      }
+    }
+  }
   return {
     session: {
       ...(session ? { id: session.id } : {}), tournament_id: tournamentId,
@@ -483,11 +511,21 @@ function collectTexasScramblePlan(tournamentId, session) {
   };
 }
 
-function populateTexasScrambleTees(teeId = '') {
+function populateTexasScrambleTees(teeId = '', { restore = false, suggest = false } = {}) {
   const course = adminData.courses.find(item => item.id === texasScrambleCourse.value);
-  const tees = (course?.tees ?? []).filter(tee => ['M', 'U'].includes(tee.rating_category));
-  texasScrambleTee.replaceChildren(new Option('Players select tee', ''), ...tees.map(tee => new Option(`${tee.name}${tee.rating === null || tee.slope === null ? ' · Rating pending' : ''}`, tee.id)));
-  restoreScrambleChoice(texasScrambleTee, teeId, 'Saved tee (not in active catalog)');
+  const tournament = adminData.tournaments.find(t => t.id === texasScrambleTournament.value);
+  const when = texasScrambleForm.elements.startsAt.value;
+  const whiteOnly = isCupFriday(when) || (!when && course?.name === 'Pinehurst No. 3');
+  const official = uses2027TexasRules(tournament);
+  const tees = (course?.tees ?? []).filter(tee => ['M', 'U'].includes(tee.rating_category) && (!official || hasTexasRating(tee)) && allowedCupTee(tournament, tee, {whiteOnly}));
+  const blank = official && course && !tees.length ? (whiteOnly ? 'No rated White tee available' : 'No eligible rated tee available') : 'Players select tee';
+  texasScrambleTee.replaceChildren(new Option(blank, ''), ...tees.map(tee => new Option(`${tee.name}${tee.rating === null || tee.slope === null ? ' · Rating pending' : ''}`, tee.id)));
+  if (restore) {
+    const previous = course?.tees?.find(t => t.id === teeId);
+    restoreScrambleChoice(texasScrambleTee, teeId, previous ? `${previous.name} · saved tee (not eligible for a new plan)` : 'Saved tee (not in active catalog)');
+  } else {
+    texasScrambleTee.value = tees.some(t => t.id === teeId) ? teeId : (suggest && official && whiteOnly && tees.length === 1 ? tees[0].id : '');
+  }
   texasScrambleTee.disabled = !course;
 }
 
@@ -498,7 +536,7 @@ function selectedScrambleSession() {
 function populateScrambleCourseChoices(courseId, teeId) {
   texasScrambleCourse.replaceChildren(new Option('Players select course', ''), ...adminData.courses.map(course => new Option(course.name, course.id)));
   restoreScrambleChoice(texasScrambleCourse, courseId, 'Saved course (not in active catalog)');
-  populateTexasScrambleTees(teeId);
+  populateTexasScrambleTees(teeId, {restore:true});
 }
 
 function hydrateTexasScramblePlanner() {
@@ -513,8 +551,11 @@ function hydrateTexasScramblePlanner() {
   const start = session?.start_hole ?? 1;
   const end = session?.end_hole ?? 18;
   const largestSquad = session ? Math.max(2, ...(session.texas_scramble_squads ?? []).map(s => s.squad_size)) : 4;
-  fields.requiredTeeShots.max = Math.floor((end - start + 1) / largestSquad);
-  fields.requiredTeeShots.value = session?.required_tee_shots ?? (isNew ? fields.requiredTeeShots.defaultValue : '');
+  const official = uses2027TexasRules(adminData.tournaments.find(t => t.id === texasScrambleTournament.value));
+  fields.requiredTeeShots.readOnly = official && (isNew || session?.required_tee_shots === 4);
+  fields.requiredTeeShots.min = official ? '4' : '0';
+  fields.requiredTeeShots.max = official ? '4' : Math.floor((end - start + 1) / largestSquad);
+  fields.requiredTeeShots.value = session?.required_tee_shots ?? (isNew ? (official ? '4' : fields.requiredTeeShots.defaultValue) : '');
   document.querySelector('#texasScrambleHoleRange').textContent = session || isNew ? `Holes ${start}–${end}.` : 'Hole range unavailable.';
   populateScrambleCourseChoices(session?.course_id, session?.tee_id);
   // A readback can refresh adminData without replacing this open draft.
@@ -1546,6 +1587,8 @@ function renderResultSegments(keepManualInputs = false) {
       title.textContent = isSharedSegment(segment) ? 'Waiting for shared entries' : 'Waiting for completed scorecards';
       note.textContent = derived.reason;
     }
+    const rule = matchStrokeRule(segment);
+    if (rule) note.append(` ${rule}`);
     card.append(title, ' ', note);
     rows.push(card);
   }
@@ -1651,7 +1694,7 @@ courseForm.addEventListener('submit', async event => {
   } catch (error) { setMessage(courseMessage, error.message, true); }
 });
 
-document.querySelector('#addSegment').addEventListener('click', () => addSegment());
+document.querySelector('#addSegment').addEventListener('click', () => { addSegment(); renderMatchPlanAccess(); });
 matchPlanExisting.addEventListener('change', openMatchPlan);
 document.querySelector('#matchTournament').addEventListener('change', () => {
   const keepNewDetails = !editingMatch && !matchPlanExisting.value;
@@ -1662,7 +1705,9 @@ document.querySelector('#matchTournament').addEventListener('change', () => {
 function editableMatchPlanPayload() {
   const fields = matchPlanForm.elements;
   const segments = collectSegments();
-  const errors = validateSegments(segments);
+  const cupError = editingCupPlan() && cupNineError(segments);
+  if (cupError) throw new Error(cupError);
+  const errors = validateSegments(segments, singleNineBounds(planTournament(), segments));
   if (errors.length) throw new Error(errors[0]);
   const startsAt = fields.startsAt.value;
   return { match: {
@@ -1712,7 +1757,10 @@ matchPlanForm.addEventListener('submit', async event => {
   }
 });
 
-texasScrambleCourse.addEventListener('change', () => populateTexasScrambleTees());
+texasScrambleCourse.addEventListener('change', () => populateTexasScrambleTees('', {suggest:true}));
+texasScrambleForm.elements.startsAt.addEventListener('input', () => {
+  if (uses2027TexasRules(adminData?.tournaments.find(t => t.id === texasScrambleTournament.value))) populateTexasScrambleTees(texasScrambleTee.value);
+});
 texasScrambleForm.addEventListener('input', ({ target }) => {
   if (target !== texasScrambleTournament && target !== texasScrambleSavedSession) scrambleDraftDirty = true;
 });
@@ -1897,7 +1945,7 @@ async function refreshSavedHole(target, result, view, { deletion = false, rpcWar
       updateResultDependents(match);
       for (const segment of latest.match_segments ?? []) {
         const stored = match.match_segments?.find(s => s.id === segment.id);
-        if (stored) for (const field of ['status', 'differential', 'holes_played', 'point_value']) stored[field] = segment[field];
+        if (stored) for (const field of ['status', 'differential', 'holes_played', 'point_value', 'match_stroke_cap']) stored[field] = segment[field];
       }
       if (team && !findTeamEntry(latest)) throw new Error('The submitted entry is no longer available');
       if (!team && !deletion && !rounds.some(r => r.id === target.roundId && r.scores.some(s => s.id === result.score?.id))) {

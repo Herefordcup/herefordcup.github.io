@@ -1,4 +1,5 @@
 import { easternDateTimeInput, easternDateTimeToIso } from './admin-helpers.js?v=competition-2027-1';
+import { allowedCupTee, isCup2027 } from './cup-2027-rules.js?v=cup-rules-2027-1';
 
 export const sides = ['blue','white'];
 export const sideName = {blue:'Blue', white:'White'};
@@ -66,6 +67,7 @@ export function blankGroup(kind,side,size=2) {
   return {kind,time:'',blue:slots(kind==='pairs' ? 2 : side==='blue' ? size : 0),white:slots(kind==='pairs' ? 2 : side==='white' ? size : 0)};
 }
 export function newLayout(tournament,field) {
+  const cup=isCup2027(tournament);
   const venue = () => ({course_id:'',tee_id:'',confirmed:false});
   const groups = [];
   for (const side of sides) {
@@ -73,7 +75,7 @@ export function newLayout(tournament,field) {
     while (n > 0) { const size = n>=4 ? 4 : 2; groups.push(blankGroup('texas',side,size)); n -= size; }
   }
   for (let i=0;i<Math.floor(field.people.length/4);i++) groups.push(blankGroup('pairs'));
-  return {date:onlyFriday(tournament),texas:{...venue(),required_tee_shots:''},pairs:{...venue(),tie_rule:''},groups};
+  return {date:onlyFriday(tournament),texas:{...venue(),required_tee_shots:cup?'4':''},pairs:{...venue(),tie_rule:cup?'split':''},groups};
 }
 
 const permutation = ns => ns.length === 18 && new Set(ns).size === 18 && ns.every(n => Number.isInteger(n) && n >= 1 && n <= 18);
@@ -94,7 +96,18 @@ export function ratedTees(course) {
     && Number(t.rating) >= 20 && Number(t.rating) <= 90 && Number(t.slope) >= 55 && Number(t.slope) <= 155
     && Array.isArray(t.holes) && permutation(t.holes.map(h=>h?.hole_number)) && permutation(t.holes.map(h=>h?.stroke_index)));
 }
+// Compact rows omit holes; a returned null/empty geometry makes that tee ineligible, not its neighbors.
+export const teeCatalogLoaded = course => Array.isArray(course?.tees) && course.tees.every(t=>t && Object.hasOwn(t,'holes'));
+export function fridayTeeChoices(course,tournament) {
+  const options=ratedTees(course).filter(t=>allowedCupTee(tournament,t,{whiteOnly:true}));
+  if (isCup2027(tournament)) {
+    if (!teeCatalogLoaded(course) || !options.length) return {options:[],issue:'A rated White tee with 18 distinct stroke indexes is required.'};
+    if (options.length!==1) return {options:[],issue:'More than one eligible White tee is listed. Resolve the catalog before confirming.'};
+  }
+  return {options,issue:options.length?'':'No rated men’s or unisex tee with 18 distinct stroke indexes is available.'};
+}
 export function reviewSheet(edit, field, tournament, courses) {
+  const cup=isCup2027(tournament);
   const {date,texas,pairs} = edit;
   const issues = [...field.issues];
   const dateIssue=tripDateIssue(date,tournament);
@@ -103,11 +116,17 @@ export function reviewSheet(edit, field, tournament, courses) {
   for (const kind of kinds) {
     const settings = edit[kind], course = courses.find(c => c.id === settings.course_id);
     if (!availableVenue(course,kind,date)) issues.push(`${roundName[kind]}: choose ${venueName[kind]}; it must be active and available on the playing date.`);
-    if (!ratedTees(course).some(t => t.id === settings.tee_id)) issues.push(`${roundName[kind]}: choose a rated men’s or unisex tee with holes 1–18 and 18 distinct stroke indexes.`);
+    const {options,issue}=fridayTeeChoices(course,tournament);
+    if (!options.some(t=>t.id===settings.tee_id)) issues.push(`${roundName[kind]}: ${cup ? issue || 'confirm the required White tee.' : 'choose a rated men’s or unisex tee with holes 1–18 and 18 distinct stroke indexes.'}`);
     if (settings.confirmed !== true) issues.push(`${roundName[kind]}: confirm the shared course and tee.`);
   }
-  if (!/^\d$/.test(String(texas.required_tee_shots))) issues.push('Texas Scramble: enter the required drives per player (0–9).');
-  if (!['split','no_award'].includes(pairs.tie_rule)) issues.push('2v2 Scramble: choose how a tied nine awards its point.');
+  if (cup) {
+    if (String(texas.required_tee_shots)!=='4') issues.push('Texas Scramble: the required minimum is 4 selected drives per player.');
+    if (pairs.tie_rule!=='split') issues.push('2v2 Scramble: a tied nine must split its point equally.');
+  } else {
+    if (!/^\d$/.test(String(texas.required_tee_shots))) issues.push('Texas Scramble: enter the required drives per player (0–9).');
+    if (!['split','no_award'].includes(pairs.tie_rule)) issues.push('2v2 Scramble: choose how a tied nine awards its point.');
+  }
   const groups = [], times = new Map(), byId = new Map(field.people.map(p => [p.id,p]));
   for (const kind of kinds) {
     const counts = new Map();
