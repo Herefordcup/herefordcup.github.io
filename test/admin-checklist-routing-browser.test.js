@@ -5,6 +5,7 @@ import { after, before, test } from 'node:test';
 import { chromium, expect } from '@playwright/test';
 import { createMixedEntryFixture } from '../scripts/e2e/mixed-entry-fixture.mjs';
 import { reviewFridaySheet, publishReviewedFriday } from '../e2e/helpers/friday-handoff.mjs';
+import { fillOutcomePlaces } from '../e2e/helpers/rules2027-journey.mjs';
 
 // Exercise the real Admin page, account loader, chooser, native editors and event handlers.
 // Only the SDK transport is replaced. No request can leave this isolated browser context.
@@ -54,6 +55,11 @@ async function visit(t,f,href) {
     calls.push({name,args});
     if(name==='publish_friday_tee_sheet' && f.publishFridayOnce){const publish=f.publishFridayOnce;delete f.publishFridayOnce;return {data:await publish(args)};}
     if(name==='start_skills_contest' && f.startSkillsOnce){const start=f.startSkillsOnce;delete f.startSkillsOnce;return {data:await start(args)};}
+    if(name==='record_skills_outcome' && f.recordSkillsOnce){
+      const record=f.recordSkillsOnce;delete f.recordSkillsOnce;
+      try{return {data:await record(args)};}catch(e){if(e.code!=='P0001') throw e;return {data:null,error:{code:e.code,message:e.message}};}
+    }
+    if(name==='reopen_skills_contest' && f.reopenSkillsOnce){const reopen=f.reopenSkillsOnce;delete f.reopenSkillsOnce;return {data:await reopen(args)};}
     if(!['is_tournament_admin','get_organizer_attention','get_pair_scramble_cards','get_skills_contests','get_competition_totals'].includes(name)
       && !(f.fridayReads && ['get_friday_tee_sheet','get_captain_draft'].includes(name))) {
       writes.push(name);return {error:{message:'Unexpected write or RPC'}};
@@ -80,7 +86,7 @@ async function visit(t,f,href) {
 }
 const tool=(p,key)=>p.selectOption('#adminTool',key);
 const checklist=(p,kind)=>p.locator(`[data-attention-kind=${kind}] a`).first();
-const blocked=async p=>{await expect(p.locator('#adminStatus')).toContainText(/not available|could not be verified|unavailable/i,{timeout:1600});await expect(p.locator('#adminContent')).toBeHidden();};
+const blocked=async (p,label)=>{await expect(p.locator('#adminStatus'),label).toContainText(/not available|could not be verified|unavailable/i,{timeout:1600});await expect(p.locator('#adminContent'),label).toBeHidden();};
 
 test('keyboard checklist navigation and Back retain the original Saturday planner and its selections',async t=>{
   const {page}=await visit(t,fixture(),url('scramble',null));
@@ -198,6 +204,230 @@ test('after starting the Cradle, Needs attention opens its already-mounted podiu
   await entry.locator('..').locator('summary').click();await expect(draft).toHaveValue('Unsubmitted qualifying note');
   assert.deepEqual(await rpc('get_skills_contests',tournament),before);assert.equal(calls.filter(c=>c.name==='start_skills_contest').length,1);
   assert.ok(calls.slice(mark).filter(c=>c.name).every(c=>/^(get_|is_)/.test(c.name)));
+});
+
+// Actual Admin menu -> named golfer -> a single transaction in PostgreSQL; no score-entry shortcuts in this adapter.
+async function outcomeDesk(t) {
+  const db=await createMixedEntryFixture();t.after(()=>db.db.close());const trip=db.tournament, organizer=db.bluePartner;
+  await db.db.query("update public.tournaments set slug='hereford-cup-2027',edition_year=2027 where id=$1",[trip]);
+  await db.as(db.admin,"select public.set_tournament_member_role($1,$2,'admin')",[trip,organizer]);
+  for(const [id,name] of [[db.blue,'River North'],[db.white,'Rowan West'],[db.bluePartner,'Lee East'],[db.whitePartner,'Sky South']])
+    await db.db.query('update public.profiles set display_name=$2 where id=$1',[id,name]);
+  const f=fixture();f.actor=organizer;
+  const read=(sql,args)=>db.as(organizer,sql,args);
+  f.tables={profiles:await read('select * from public.profiles where id=$1',[organizer]),tournaments:await read('select * from public.tournaments where id=$1',[trip]),
+    tournament_memberships:await read('select m.*,to_jsonb(p) profiles,to_jsonb(e) tournaments from public.tournament_memberships m join public.profiles p on p.id=m.user_id join public.tournaments e on e.id=m.tournament_id where e.id=$1',[trip])};
+  const rpcRead={is_tournament_admin:'select public.is_tournament_admin($1) value',get_skills_contests:'select public.get_skills_contests($1) value',
+    get_competition_totals:'select public.get_competition_totals($1) value',get_organizer_attention:'select public.get_organizer_attention($1,$2) value'};
+  f.rpc=async(name,args)=>({data:(await read(rpcRead[name],name==='get_organizer_attention'?[args.target_tournament_id,args.page_number]:[args.target_tournament_id]))[0].value});
+  function allowSave(kind,winner,points,eventId=null,revision=null){
+    const players=[winner].flat(), amounts=[points].flat();
+    f.recordSkillsOnce=async args=>{
+      assert.deepEqual(args,{target_tournament_id:trip,contest_kind:kind,target_event_id:eventId,expected_revision:revision,podium_players:players,place_points:amounts});
+      return (await read('select public.record_skills_outcome(target_tournament_id=>$1,contest_kind=>$2,target_event_id=>$3,expected_revision=>$4,podium_players=>$5,place_points=>$6) value',
+        [trip,kind,eventId,revision,players,amounts]))[0].value;
+    };
+  }
+  const memberSheet=async()=>(await db.as(db.white,'select public.get_skills_contests($1) v',[trip]))[0].v;
+  const memberPoints=async()=>(await db.as(db.blue,'select public.get_competition_totals($1) v',[trip]))[0].v;
+  return {db,f,trip,read,allowSave,memberSheet,memberPoints};
+}
+
+test('the Skills contests menu posts a named winner and custom points with no pre-existing event or golfer scorecard',async t=>{
+  const {db,f,trip,memberSheet,memberPoints,allowSave}=await outcomeDesk(t);
+  const {page,calls}=await visit(t,f,url('home',trip));await page.setViewportSize({width:390,height:844});
+  await page.getByRole('link',{name:'Tournament tools',exact:true}).click();await page.getByRole('link',{name:'Skills contests',exact:true}).click();
+  const host=page.locator('[data-competition-slot=skills]'),kind=host.locator('[name=contest_kind]'),form=host.locator('form[data-skills=outcome]');
+  await kind.selectOption('long_drive');await expect(form,'Winner and points should be available without a Start button').toBeVisible({timeout:2000});
+  await expect(form.locator('[name=place_1]')).toHaveValue('');
+  assert.equal(await host.locator('[name=drive_attempts]:visible,[name=stage]:visible,[name=decision_note]:visible,input[type=datetime-local]:visible').count(),0);
+  await form.locator('[name=place_1]').selectOption(db.white);await form.locator('[name=points_1]').fill('2.5');
+  assert.deepEqual((await memberSheet()).contests,[]);allowSave('long_drive',db.white,2.5);
+  await form.getByRole('button',{name:'Save result',exact:true}).click();await expect(host.locator('[data-skills=official]')).toContainText('Rowan West');
+  const first=(await memberSheet()).contests;assert.equal(first.length,1);assert.deepEqual([first[0].kind,first[0].entries,first[0].podium.map(p=>[p.player_id,p.display_name,p.side,p.points])],['long_drive',[],[[db.white,'Rowan West','silver',2.5]]]);
+  assert.deepEqual(await memberPoints(),{blue:0,white:2.5,event_count:1,pending_count:0});
+  // Open the saved event, then explicitly choose the still-unplayed one. A new event has no record bookmark yet.
+  await page.goto(url('skills',trip,{contest:'long_drive'}));await expect(host.locator('[data-skills=official]')).toContainText('Rowan West');
+  await kind.selectOption('cradle');await expect(form).toBeVisible();await expect(page).not.toHaveURL(/contest=/);
+  await page.evaluate(()=>window.dispatchEvent(new Event('focus')));await expect(page.locator('#adminContent')).toBeVisible();
+  await form.locator('[name=place_1]').selectOption(db.blue);await form.locator('[name=points_1]').fill('1.5');allowSave('cradle',db.blue,1.5);
+  await form.getByRole('button',{name:'Save result',exact:true}).click();await expect(host.locator('[data-skills=official]')).toContainText('River North');
+  assert.deepEqual(await memberPoints(),{blue:1.5,white:2.5,event_count:2,pending_count:0});
+  assert.deepEqual((await memberSheet()).contests.map(c=>[c.kind,c.entries.length,c.podium.map(p=>[p.player_id,p.points])]),[['long_drive',0,[[db.white,2.5]]],['cradle',0,[[db.blue,1.5]]]]);
+  assert.deepEqual((await db.db.query('select (select count(*)::int from public.matches) matches,(select count(*)::int from public.rounds) rounds,(select count(*)::int from public.tournament_events) itinerary,(select count(*)::int from public.skills_entries) entries')).rows,[{matches:0,rounds:0,itinerary:0,entries:0}]);
+  assert.deepEqual(calls.map(c=>c.name).filter(n=>n&&!/^(get_|is_)/.test(n)),['record_skills_outcome','record_skills_outcome']);
+});
+
+test('the organizer can correct an actual three-place Cradle result to two awards without re-entering any scores',async t=>{
+  const {db,f,trip,read,allowSave,memberSheet,memberPoints}=await outcomeDesk(t);
+  const {page,calls}=await visit(t,f,url('skills',trip));const host=page.locator('[data-competition-slot=skills]');
+  await host.locator('[name=contest_kind]').selectOption('cradle');const form=host.locator('form[data-skills=outcome]');
+  const places=[{id:db.white,name:'Rowan West',points:2},{id:db.blue,name:'River North',points:1.5},{id:db.whitePartner,name:'Sky South',points:1}];
+  const save=(rows,e)=>{allowSave('cradle',rows.map(p=>p.id),rows.map(p=>p.points),e?.id,e?.revision);return form.getByRole('button',{name:'Save result',exact:true}).click();};
+  await fillOutcomePlaces(form,places,true);assert.deepEqual((await memberSheet()).contests,[]);await save(places);
+  const official=host.locator('[data-skills=official]');await expect(official).toContainText('Sky South');
+  const [first]=(await memberSheet()).contests;
+  assert.deepEqual(first.podium.map(p=>[p.player_id,p.display_name,p.points]),places.map(p=>[p.id,p.name,p.points]));
+  const re=host.locator('form[data-skills=reopen]');await re.locator('..').locator(':scope > summary').click();
+  const reason='Verified the two awarded places.';await re.locator('[name=change_reason]').fill(reason);
+  f.reopenSkillsOnce=async a=>{
+    assert.deepEqual(a,{target_tournament_id:trip,target_event_id:first.id,expected_revision:first.revision,change_reason:reason});
+    return (await read('select public.reopen_skills_contest($1,$2,$3,$4) value',[trip,first.id,first.revision,reason]))[0].value;
+  };
+  await re.getByRole('button',{name:'Reopen for correction',exact:true}).click();await expect(form).toBeVisible();
+  const [running]=(await memberSheet()).contests;assert.deepEqual([running.id,running.state,running.podium],[first.id,'running',[]]);
+  const revised=[{...places[2],points:2.5},{...places[1],points:1}];await fillOutcomePlaces(form,revised,false);
+  assert.deepEqual(await memberPoints(),{blue:0,white:0,event_count:1,pending_count:1});await save(revised,running);
+  await expect(official).toContainText('Sky South');const [final]=(await memberSheet()).contests;
+  assert.deepEqual(final.podium.map(p=>[p.source_id,p.player_id,p.points]),revised.map((p,i)=>[first.podium[i].source_id,p.id,p.points]));
+  assert.deepEqual([final.entries,await memberPoints()],[[],{blue:1,white:2.5,event_count:1,pending_count:0}]);
+  assert.deepEqual(calls.map(c=>c.name).filter(n=>n&&!/^(get_|is_)/.test(n)),['record_skills_outcome','reopen_skills_contest','record_skills_outcome']);
+});
+
+test('a checklist link to a previously running Cradle preserves a drafted winner, not a qualifying form',async t=>{
+  const {db,f,trip,read,memberSheet,allowSave}=await outcomeDesk(t);
+  const [event]=await read("select public.start_skills_contest($1,'cradle') id",[trip]); // a contest saved by the old UI
+  const {page}=await visit(t,f,url('skills',trip));const host=page.locator('[data-competition-slot=skills]'),form=host.locator('form[data-skills=outcome]');
+  await host.locator('[name=contest_kind]').selectOption('cradle');await expect(form).toBeVisible({timeout:2000});
+  await form.locator('[name=place_1]').selectOption(db.white);await form.locator('[name=points_1]').fill('3');const node=await form.elementHandle();
+  await tool(page,'attention');await checklist(page,'skills').click();await expect(form).toBeVisible();await expect(form.locator('[name=points_1]')).toHaveValue('3');
+  assert.ok(await node.evaluate(n=>n===document.querySelector('form[data-skills=outcome]')));assert.deepEqual((await memberSheet()).contests[0].podium,[]);
+  allowSave('cradle',db.white,3,event.id,1);await form.getByRole('button',{name:'Save result',exact:true}).click();await expect(host.locator('[data-skills=official]')).toContainText('Rowan West');
+  const c=(await memberSheet()).contests[0];assert.deepEqual([c.id,c.entries.length,c.podium[0].player_id,c.podium[0].points],[event.id,0,db.white,3]);
+});
+
+test('an exact Cradle bookmark recovers a committed four-point award after readback fails, without replaying Save',async t=>{
+  const {db,f,trip,read,allowSave,memberSheet,memberPoints}=await outcomeDesk(t);
+  await read("select public.start_skills_contest($1,'cradle')",[trip]);
+  const href=url('skills',trip,{contest:'cradle'}), {page,calls}=await visit(t,f,href);
+  const host=page.locator('[data-competition-slot=skills]'), form=host.locator('form[data-skills=outcome]');
+  const refresh=host.getByRole('button',{name:'Refresh results'}), status=host.getByRole('status');
+  await expect(form).toBeVisible(); const documentHandle=await page.evaluateHandle(()=>document);
+  const staleSheet=await f.rpc('get_skills_contests',{target_tournament_id:trip}), [before]=staleSheet.data.contests;
+  await form.locator('[name=place_1]').selectOption(db.white); await form.locator('[name=points_1]').fill('4');
+  allowSave('cradle',db.white,4,before.id,before.revision);
+  const readRpc=f.rpc; let interrupt=true, replayOld=false;
+  f.rpc=(name,args)=>{
+    if(name==='get_skills_contests' && interrupt){interrupt=false;return {status:503,error:{code:'08006',message:'Connection lost during readback'}};}
+    if(name==='get_skills_contests' && replayOld){replayOld=false;return staleSheet;}
+    return readRpc(name,args);
+  };
+  await form.getByRole('button',{name:'Save result'}).click();
+  await expect(status).toHaveText(/not verified.*refresh results/i); await expect(status).toBeVisible({timeout:1500});
+  await expect(refresh).toBeEnabled(); await expect(host.locator('form')).toHaveCount(0);
+  await expect(host.locator('[name=contest_kind]')).toBeDisabled(); await expect(page).toHaveURL(href);
+  assert.deepEqual(await memberPoints(),{blue:0,white:4,event_count:1,pending_count:0});
+  // Returning focus while the sheet is still offline must not take away the only recovery action.
+  interrupt=true; await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+  await expect.poll(()=>interrupt).toBe(false); await expect(page.locator('#adminContent')).not.toHaveAttribute('inert','');
+  await expect(refresh).toBeVisible({timeout:1500}); await expect(status).toContainText(/not verified/i);
+  interrupt=true; await refresh.click(); await expect(status).toContainText(/connection lost/i); await expect(refresh).toBeVisible();
+  // Even a well-formed old sheet is not permission to submit the old revision again.
+  replayOld=true; await refresh.click(); await expect(status).toContainText(/refresh/i);
+  await expect(refresh).toBeVisible(); await expect(host.locator('form')).toHaveCount(0);
+  const mark=calls.length; await refresh.click();
+  await expect(host.locator('[data-skills=official] li')).toHaveText(['1st · Rowan West · White · 4 Cup points']);
+  const correction=host.locator('form[data-skills=reopen]'); await correction.locator('..').locator('summary').click();
+  await expect(correction.locator('[name=change_reason]')).toBeEditable();
+  await expect(form).toHaveCount(0); await expect(page).toHaveURL(href); assert.ok(await documentHandle.evaluate(d=>d===document));
+  const {contests}=await memberSheet(); assert.equal(contests.length,1);
+  assert.deepEqual([contests[0].id,contests[0].revision,contests[0].entries,contests[0].podium.map(p=>[p.player_id,p.points])],
+    [before.id,before.revision+1,[],[[db.white,4]]]);
+  assert.ok(calls.slice(mark).some(c=>c.name==='is_tournament_admin' && c.args.target_tournament_id===trip),'recheck this organizer before offering correction');
+  assert.deepEqual(calls.map(c=>c.name).filter(n=>n&&!/^(get_|is_)/.test(n)),['record_skills_outcome']);
+});
+
+test('an exact bookmark can recover an undelivered Save without inventing a new revision or retrying the write',async t=>{
+  const {db,f,trip,read,allowSave,memberSheet,memberPoints}=await outcomeDesk(t);
+  await read("select public.start_skills_contest($1,'cradle')",[trip]);
+  const [event]=(await memberSheet()).contests,href=url('skills',trip,{contest:'cradle'}),{page,calls}=await visit(t,f,href);
+  const host=page.locator('[data-competition-slot=skills]'),form=host.locator('form[data-skills=outcome]'),status=host.getByRole('status');
+  const doc=await page.evaluateHandle(()=>document);const refresh=host.getByRole('button',{name:'Refresh results'});
+  await form.locator('[name=place_1]').selectOption(db.blue);await form.locator('[name=points_1]').fill('2.5');
+  f.recordSkillsOnce=()=>{throw new Error('Connection interrupted before the request was delivered');};
+  await form.getByRole('button',{name:'Save result'}).click();await expect(status).toContainText(/may have been saved/i);
+  await expect(form).toHaveCount(0);assert.deepEqual((await memberSheet()).contests,[event]);
+  const mark=calls.length;await refresh.click();
+  await expect(form,'a verified unchanged record must be actionable after an unacknowledged Save').toBeVisible({timeout:1800});
+  await expect(status).toContainText(/unchanged|no new result/i);await expect(form.locator('[name=place_1]')).toHaveValue(db.blue);
+  await expect(form.locator('[name=points_1]')).toHaveValue('2.5');await expect(page).toHaveURL(href);assert.ok(await doc.evaluate(d=>d===document));
+  assert.ok(calls.slice(mark).some(c=>c.name==='is_tournament_admin'));assert.ok(calls.slice(mark).every(c=>!c.name || /^(get_|is_)/.test(c.name)));
+  assert.deepEqual((await memberSheet()).contests,[event]);
+  allowSave('cradle',db.blue,2.5,event.id,event.revision);await form.getByRole('button',{name:'Save result'}).click();
+  await expect(host.locator('[data-skills=official] li')).toHaveText(['1st · River North · Blue · 2.5 Cup points']);
+  assert.deepEqual(await memberPoints(),{blue:2.5,white:0,event_count:1,pending_count:0});
+});
+
+test('a second organizer with a stale reopened Cradle bookmark can read the winning correction, not resubmit theirs',async t=>{
+  const {db,f,trip,allowSave,memberSheet,memberPoints}=await outcomeDesk(t);
+  const record=(event,player,points)=>db.as(db.admin,"select public.record_skills_outcome($1,'cradle',$2,$3,$4,$5)",
+    [trip,event?.id??null,event?.revision??null,[player],[points]]);
+  await record(null,db.white,1); const [first]=(await memberSheet()).contests;
+  await db.as(db.admin,"select public.reopen_skills_contest($1,$2,$3,'Check the winner')",[trip,first.id,first.revision]);
+  const [reopened]=(await memberSheet()).contests;
+  const href=url('skills',trip,{contest:'cradle'}), {page,calls}=await visit(t,f,href);
+  const host=page.locator('[data-competition-slot=skills]'), form=host.locator('form[data-skills=outcome]');
+  await expect(form.locator('[name=place_1]')).toHaveValue(db.white); await form.locator('[name=points_1]').fill('7.5');
+  const doc=await page.evaluateHandle(()=>document), staleForm=await form.elementHandle();
+  // The other authorized actor commits while this organizer is editing the withdrawn result.
+  await record(reopened,db.blue,4); const latest=await memberSheet();
+  allowSave('cradle',db.white,7.5,reopened.id,reopened.revision); await form.getByRole('button',{name:'Save result'}).click();
+  await expect(host.getByRole('status')).toContainText(/revision changed.*refresh/i,{timeout:1500});
+  await expect(host.locator('form')).toHaveCount(0); await expect(host.locator('[name=contest_kind]')).toBeDisabled();
+  await staleForm.evaluate(f=>f.requestSubmit()); // Even the detached editor cannot write a second time.
+  await host.getByRole('button',{name:'Refresh results'}).click();
+  await expect(host.locator('[data-skills=official] li')).toHaveText(['1st · River North · Blue · 4 Cup points']);
+  await expect(host.locator('[data-skills-event]')).toHaveAttribute('data-skills-revision',String(reopened.revision+1));
+  await expect(page).toHaveURL(href); assert.ok(await doc.evaluate(d=>d===document));
+  assert.deepEqual(await memberSheet(),latest); assert.equal(latest.contests.length,1); assert.deepEqual(latest.contests[0].entries,[]);
+  assert.deepEqual(await memberPoints(),{blue:4,white:0,event_count:1,pending_count:0});
+  assert.deepEqual(calls.map(c=>c.name).filter(n=>n&&!/^(get_|is_)/.test(n)),['record_skills_outcome']);
+});
+
+test('Cancel keeps the exact Cradle draft; accepting Discard does not resurrect it after visiting unrecorded Drive',async t=>{
+  const {db,f,trip,read,memberSheet}=await outcomeDesk(t);
+  await read("select public.start_skills_contest($1,'cradle')",[trip]);
+  const before=await memberSheet(), href=url('skills',trip,{contest:'cradle'}), {page,calls}=await visit(t,f,href);
+  const host=page.locator('[data-competition-slot=skills]'), choose=host.locator('[name=contest_kind]');
+  const form=host.locator('form[data-skills=outcome]'), winner=form.locator('[name=place_1]'), points=form.locator('[name=points_1]');
+  await winner.selectOption(db.white); await points.fill('7.5'); const original=await form.elementHandle();
+  async function leave(accept) {
+    const prompt=page.waitForEvent('dialog').then(async d=>{const message=d.message();await (accept?d.accept():d.dismiss());return message;});
+    await choose.selectOption('long_drive');assert.match(await prompt,/discard/i);
+  }
+  await leave(false); await expect(page).toHaveURL(href); await expect(choose).toHaveValue('cradle');
+  await expect(points).toHaveValue('7.5'); assert.ok(await original.evaluate(n=>n.isConnected));
+  await leave(true); await expect(page).toHaveURL(url('skills',trip)); await expect(winner).toHaveValue('');
+  await winner.selectOption(db.blue); await points.fill('2.5'); // In the generic tool, switching is not a Discard.
+  await choose.selectOption('cradle'); await expect(winner).toHaveValue('',{timeout:1500}); await expect(points).toBeHidden();
+  await choose.selectOption('long_drive'); await expect(winner).toHaveValue(db.blue); await expect(points).toHaveValue('2.5');
+  await expect(page).toHaveURL(url('skills',trip)); assert.deepEqual(await memberSheet(),before);
+  assert.ok(calls.filter(c=>c.name).every(c=>/^(get_|is_)/.test(c.name)));
+});
+
+test('a bookmarked outcome cannot switch to an absent, replaced, wrong-edition or unauthorized contest',async t=>{
+  const {f,trip,read}=await outcomeDesk(t); await read("select public.start_skills_contest($1,'cradle')",[trip]);
+  const source=(await f.rpc('get_skills_contests',{target_tournament_id:trip})).data;
+  for (const [label,action,alter] of [
+    ['deleted','refresh',s=>{s.contests=[];}], ['different kind','refresh',s=>{s.contests[0].kind='long_drive';}],
+    ['replaced ID','refresh',s=>{s.contests[0].id=id(99);}], ['wrong edition','refresh',s=>{s.tournament_id=B;}],
+    ['wrong record edition','refresh',s=>{s.contests[0].tournament_id=B;}], ['read-only sheet','refresh',s=>{s.editable=false;}],
+    ['revoked role','refresh',()=>{}], ['account changed','refresh',()=>{}], ['replaced ID on focus','focus',s=>{s.contests[0].id=id(99);}],
+  ]) {
+    const desk={...f}, href=url('skills',trip,{contest:'cradle'}), {page}=await visit(t,desk,href);
+    const host=page.locator('[data-competition-slot=skills]'); await expect(host.locator('[name=contest_kind]')).toBeFocused();
+    if (label==='replaced ID') {await tool(page,'rules'); await page.goBack(); await expect(host.locator('[name=contest_kind]')).toBeFocused();}
+    const next=structuredClone(source); alter(next);
+    desk.rpc=(name,args)=>name==='get_skills_contests' ? {data:next}
+      : name==='is_tournament_admin' && label==='revoked role' ? {data:false} : f.rpc(name,args);
+    if (label==='account changed') desk.actor=member;
+    if (action==='focus') await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+    else await host.getByRole('button',{name:'Refresh results'}).click();
+    await blocked(page,label); await expect(page,label).toHaveURL(href);
+    await expect(host.locator('form:visible,button:visible'),label).toHaveCount(0);
+    if (action==='refresh') await expect(host.locator('form'),label).toHaveCount(0);
+    if (label==='replaced ID') {await page.goForward(); await expect(page.locator('#ruleForm')).toBeVisible(); await page.goBack(); await blocked(page,label);}
+  }
 });
 
 test('a stale contest link shows the current official decision rather than reopening an obsolete podium',async t=>{

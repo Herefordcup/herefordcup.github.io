@@ -4,7 +4,8 @@ import { assertDisposableSupabaseUrl } from '../../scripts/e2e/safety.mjs';
 import { publishFromEditor } from './friday-handoff.mjs';
 import { CupMatchupCard } from './cup-matchups-journey.mjs';
 import { verifyPublicSkillsAwards } from './competition-journey.mjs';
-import { cradleAwards, draftFour, fact, finishFriday, noAwardLongDrive, playSingles, verifyArchiveSources } from './rules2027-ledger.mjs';
+import { draftFour, fact, finishFriday, legacyCradleAwards, noAwardLongDrive, playSingles,
+  readOutcomeLedger, verifyOutcomeLedger, verifyArchiveSources } from './rules2027-ledger.mjs';
 
 async function wait(message,fn) {
   try { await expect.poll(fn,{message,timeout:15_000}).toBe(true); }
@@ -58,7 +59,7 @@ async function submitAndRead(page,name,action) {
     const u=new URL(r.url());return u.origin===origin && u.pathname===`/rest/v1/rpc/${name}` && r.request().method()==='POST';
   }),action()]);
   fact(reply.ok(),`organizer ${name} acknowledged`);
-  return reply.request().postDataJSON();
+  return reply;
 }
 
 async function postPlayerCard(page,i,match,scores,tee,userId,edition) {
@@ -102,42 +103,177 @@ async function correctFront(page,edition,match,original,reason) {
   const draft=await reader.rows('scores','id,gross_score',{id:original.id});
   fact(same(draft,[{id:original.id,gross_score:5}]) && !(await reader.rows('score_correction_audit','score_id',{round_id:original.round_id})).length,
     'editing the correction form did not change the score or append an audit');
-  const fields=await submitAndRead(page,'correct_hole_score',()=>dialog.locator('#holeEditSave').click());
+  const reply=await submitAndRead(page,'correct_hole_score',()=>dialog.locator('#holeEditSave').click());
+  const fields=reply.request().postDataJSON();
   fact(fields.expected_score_id===original.id && fields.target_round_id===original.round_id && fields.target_hole_number===1 && fields.target_gross_score===4 &&
     fields.target_reason===reason && fields.delete_score===false,'existing-score correction was sent for exactly this row');
   await has(page.locator('#resultMessage'),'Hole 1 corrected.');
 }
 
-async function confirmCradle(page,reader,decision) {
-  const id=decision.target_tournament_id;
-  await adminTool(page,'skills',id,{contest:'cradle'});
-  const form=page.locator('[data-competition-slot="skills"] form[data-skills="podium"]');
-  await wait('real Cradle placing decision opened',()=>form.isVisible());
-  const places=[1,2,3].map(i=>form.locator(`[name=place_${i}]`));
-  fact(same(await Promise.all(places.map(p=>p.inputValue())),['','','']),'opening the official decision did not choose finishers');
-  // An official fixed allocation can be text or locked fields; never fill point values.
-  // The actual confirm request below has to carry the sanctioned three values.
-  const cup=form.locator('[name=cup_choice]'), preset=form.locator('[name=point_preset]');
-  if(await cup.count() && await cup.isVisible() && await cup.isEnabled() && await cup.inputValue()!=='count') await cup.selectOption('count');
-  if(await preset.count() && await preset.isVisible() && await preset.isEnabled()) {
-    const choices=await preset.locator('option:enabled').evaluateAll(nodes=>nodes.map(n=>n.value).filter(Boolean));
-    fact(same(choices,['1/0.5/0.5']),'the official Cradle cannot select a custom or alternate counted podium');
-    if(await preset.inputValue()!=='1/0.5/0.5') await preset.selectOption('1/0.5/0.5');
+const skillsBox=page=>page.locator('[data-competition-slot="skills"]');
+// One snapshot from the original member document: never let a current total
+// excuse a withdrawn winner, or a fresh result conceal a stale team score.
+export async function memberOutcomeVisible(page,original,event,score) {
+  const labels=event.places.map((p,i)=>`${['1st','2nd','3rd'][i]} · ${p.name} · ${p.side==='cardinal'?'Blue':'White'} · ${p.points} Cup ${p.points===1?'point':'points'}`);
+  return page.evaluate(({original,kind,id,revision,state,labels,points})=>{
+    const cup=document.querySelector('#cupView'), host=cup?.querySelector('details[data-competition-member="skills"][open] [data-competition-slot="skills"]');
+    const selected=host?.querySelector('[data-skills-event]'), picker=host?.querySelector('[name=contest_kind]');
+    const actual=[...(cup?.querySelectorAll('#cupStandingsScore strong') ?? [])];
+    if (original!==document || !host?.checkVisibility() || !selected?.checkVisibility() || picker?.value!==kind || host.querySelector('form')
+      || selected.dataset.skillsEvent!==id || selected.dataset.skillsRevision!==String(revision)
+      || actual.length!==2 || !actual.every((n,i)=>n.checkVisibility() && n.textContent.trim()===points[i])) return false;
+    const official=selected.querySelector('[data-skills=official]');
+    if (state==='running') return !official && !labels.length;
+    const rows=[...(official?.querySelectorAll('li') ?? [])];
+    return state==='confirmed' && Boolean(official?.checkVisibility()) && rows.length===labels.length
+      && rows.every((n,i)=>n.checkVisibility() && n.textContent.trim()===labels[i]);
+  },{original,kind:event.kind,id:event.id,revision:event.revision,state:event.state,labels,points:[String(score.blue),String(score.white)]}).catch(()=>false);
+}
+async function revealField(field) {
+  // Open actual disclosures (including optional places), never force-click a hidden input.
+  for(const detail of await field.locator('xpath=ancestor::details').all()) {
+    if(await detail.getAttribute('open')===null) await detail.locator(':scope > summary').click();
   }
-  for(const [i,p] of places.entries()) await p.selectOption(decision.podium_players[i]);
-  await form.locator('[name=decision_note]').fill(decision.decision_note);
-  const before=await reader.rpc('get_skills_contests',{target_tournament_id:id});
-  const untouched=before.contests.find(e=>e.id===decision.target_event_id);
-  fact(untouched.state==='running' && untouched.revision===decision.expected_revision && untouched.podium.length===0 &&
-    (await reader.rows('skills_cup_rows','source_id',{tournament_id:id})).length===0,'drafted placings awarded nothing before explicit confirmation');
-  const fields=await submitAndRead(page,'confirm_skills_podium',()=>button(form,'Confirm podium').click());
-  fact(same(fields,decision),'the official form sent exactly 1 / 0.5 / 0.5 with the actual finishers and decision');
-  await has(page.locator('[data-competition-slot="skills"] [role=status]'),'Podium confirmed.');
+}
+
+export async function fillOutcomePlaces(form,places,fresh) {
+  const placeField=i=>form.locator(`select[name=place_${i+1}]`);
+  // Free previous selections first; the editor can disable a golfer who is still in another slot.
+  for(let i=2;i>=0;i--) {
+    const select=placeField(i);
+    if(!await select.count()) continue;
+    const selected=await select.inputValue();
+    if(fresh) fact(!selected,'opening a fresh result did not choose a golfer');
+    else if(selected && selected!==places[i]?.id) { await revealField(select); await select.selectOption(''); }
+  }
+  for(const [i,player] of places.entries()) {
+    const select=placeField(i), points=form.locator(`input[name=points_${i+1}]`);
+    await revealField(select);
+    const option=select.locator('option:enabled').filter({hasText:player.name});
+    await wait('the real roster name is selectable without a qualifying score',async()=>await option.count()===1 && await option.getAttribute('value')===player.id);
+    await select.selectOption({label:await option.evaluate(o=>o.label)});
+    fact(await points.isEditable(),'the organizer can change this placing’s points');
+    await points.fill(String(player.points));
+  }
+}
+
+// Interrupt only the read following a real successful save on this disposable
+// stack. Never intercept the writer or fabricate a successful write response.
+async function interruptedLinkedSave(page,edition,kind,post) {
+  const origin=assertDisposableSupabaseUrl(process.env.E2E_SUPABASE_URL), href=page.url(), url=new URL(href);
+  fact(url.searchParams.get('edition')===edition && url.searchParams.get('tool')==='skills' && url.searchParams.get('contest')===kind,'recovery starts on the exact saved contest');
+  const read=u=>u.origin===origin && u.pathname==='/rest/v1/rpc/get_skills_contests';
+  const box=skillsBox(page), refresh=button(box,'Refresh results'), original=await page.evaluateHandle(()=>document);
+  let hold=true,acknowledged=false,interrupted=false;const mutations=[];
+  const rpc=req=>{const u=new URL(req.url());return u.origin===origin && req.method()==='POST' && u.pathname.startsWith('/rest/v1/rpc/') ? u.pathname.split('/').at(-1) : '';};
+  const watch=req=>{const n=rpc(req);if(n.includes('skills') && !n.startsWith('get_'))mutations.push(n);};
+  const ack=r=>{if(r.ok() && rpc(r.request())==='record_skills_outcome')acknowledged=true;};
+  const fault=route=>{
+    const r=route.request();
+    if(hold && acknowledged && r.method()==='POST' && r.postDataJSON()?.target_tournament_id===edition){interrupted=true;return route.abort('failed');}
+    return route.fallback();
+  };
+  page.on('request',watch);page.on('response',ack);await page.route(read,fault);
+  try {
+    const response=await post();
+    await wait('a linked result with an interrupted read keeps its status and only read-only recovery',async()=>interrupted && await refresh.isVisible() && await refresh.isEnabled()
+      && !await box.locator('form :is(button,input,select,textarea):visible:enabled').count()
+      && /refresh|verify|verified/i.test((await box.locator('[role=status]:visible').allInnerTexts()).join(' ')));
+    hold=false;
+    const check=await submitAndRead(page,'get_skills_contests',()=>refresh.click());
+    const {event_id,revision}=await response.json(),sheet=await check.json();
+    fact(sheet?.tournament_id===edition && sheet.editable===true && sheet.contests?.some(c=>c.id===event_id && c.kind===kind && c.revision===revision && c.state==='confirmed'),
+      'read-only recovery fetched the confirmed revision for the original edition and event');
+    fact(page.url()===href && await page.evaluate(d=>d===document,original).catch(()=>false) && same(mutations,['record_skills_outcome']),
+      'the same organizer document recovered without another award');
+    return response;
+  } finally {hold=false;page.off('request',watch);page.off('response',ack);await page.unroute(read,fault);await original.dispose();}
+}
+
+async function saveOutcome(page,reader,edition,kind,places,before,previous=null) {
+  const box=skillsBox(page), choose=box.locator('select[name=contest_kind]');
+  await choose.selectOption(kind);
+  const form=box.locator('form[data-skills=outcome]');
+  await revealField(form);
+  await wait('organizer can enter this contest result without starting or qualifying',()=>form.isVisible());
+  await fillOutcomePlaces(form,places,!previous);
+  fact(same(await readOutcomeLedger(reader,edition),before),'viewing the contest and drafting a result did not create an event, placing or award');
+  const post=()=>submitAndRead(page,'record_skills_outcome',()=>button(form,'Save result').click());
+  const reply=previous ? await interruptedLinkedSave(page,edition,kind,post) : await post();
+  fact(same(reply.request().postDataJSON(),{target_tournament_id:edition,contest_kind:kind,target_event_id:previous?.id??null,
+    expected_revision:previous?.revision??null,podium_players:places.map(p=>p.id),place_points:places.map(p=>p.points)}),
+    'Save result sent only the selected golfers and points with the correct new or running event precondition');
+  const {event_id:id,revision}=await reply.json();
+  fact(typeof id==='string' && id.length>0 && Number.isSafeInteger(revision) && revision>0 &&
+    (!previous || (id===previous.id && revision===previous.revision+1)), 'the result receipt identifies the saved event and revision');
+  const save=button(form,'Save result');
+  await wait('a confirmed result cannot be overwritten without reopening',async()=>(!await save.isVisible() || await save.isDisabled()) && await box.locator('form[data-skills=reopen]').count()===1);
+  return {id,revision,kind,state:'confirmed',places};
+}
+
+async function reopenOutcome(page,organizer,edition,event,actor) {
+  const box=skillsBox(page);
+  await box.locator('select[name=contest_kind]').selectOption(event.kind);
+  const form=box.locator('form[data-skills=reopen]'); await revealField(form);
+  const reason='Organizer checked the Cradle finishers and Cup amounts.';
+  await form.locator('[name=change_reason]').fill(reason);
+  const reply=await submitAndRead(page,'reopen_skills_contest',()=>form.locator('button[type=submit]').click());
+  const revision=await reply.json();
+  fact(same(reply.request().postDataJSON(),{target_tournament_id:edition,target_event_id:event.id,expected_revision:event.revision,change_reason:reason}) &&
+    revision===event.revision+1,'reopening required the current confirmed revision and a correction reason');
+  const audit=await organizer.rows('skills_contest_audit','action,actor_id,reason',{tournament_id:edition,event_id:event.id,revision});
+  fact(same(audit,[{action:'reopen',actor_id:actor,reason}]), 'the exact event has an attributed reopen audit');
+  await wait('the reopened contest offers outcome entry',async()=>await box.locator('form[data-skills=outcome]').count()===1);
+  return {...event,revision,state:'running',places:[]};
+}
+
+async function playSkillsOutcomes(f,p,ctx) {
+  const edition=f.tournament.id, page=p.organizer, reader=ctx.golfers[3];
+  const score=(blue,white,event_count,pending_count=0)=>({blue,white,event_count,pending_count});
+  const person=(i,points)=>({id:f.players[i].id,name:f.players[i].name,side:i%2?'silver':'cardinal',points});
+  const check=async(events,totals)=>{
+    const snapshot=await readOutcomeLedger(reader,edition);
+    return {snapshot,keys:verifyOutcomeLedger(snapshot,edition,events,totals)};
+  };
+  const golf=()=>Promise.all([ctx.organizer.rows('matches','id',{tournament_id:edition},'id'),
+    ctx.organizer.rows('pair_scramble_matches','id',{tournament_id:edition},'id'),
+    ctx.organizer.rows('tournament_events','id',{tournament_id:edition},'id'),f.read.playerRounds()]);
+  const priorGolf=await golf();
+  fact(priorGolf.every(rows=>rows.length===0),'no match, itinerary entry or round precedes skills result entry');
+  await adminTool(page,'skills',edition);
+  // This member already opened the empty Skills disclosure before the first award.
+  const member=p.partner,original=await member.evaluateHandle(()=>document),nav=member.locator('#memberNav');
+  async function checkMember(event,totals,action) {
+    await member.bringToFront();
+    if(action==='refresh') await button(skillsBox(member),'Refresh results').click();
+    else await button(nav,'Cup').click();
+    await wait(`original member phone agrees on the ${event.state} result and Cup total after ${action}`,()=>memberOutcomeVisible(member,original,event,totals));
+  }
+  try {
+    const {snapshot:empty}=await check([],score(0,0,0));
+    const cradle=await saveOutcome(page,reader,edition,'cradle',[person(1,2),person(2,1.5),person(3,1)],empty);
+    const first=await check([cradle],score(1.5,3,1)); // Long Drive still does not exist.
+    await checkMember(cradle,first.snapshot.totals,'refresh');
+    await page.bringToFront();const drive=await saveOutcome(page,reader,edition,'long_drive',[person(0,2.5)],first.snapshot);
+    const both=await check([cradle,drive],score(4,3,2));
+    fact(same(both.keys.slice(0,first.keys.length),first.keys),'entering Long Drive left each Cradle placing intact');
+    await member.bringToFront();await button(nav,'Home').click();
+    await adminTool(page,'skills',edition,{contest:'cradle'});
+    const reopened=await reopenOutcome(page,ctx.organizer,edition,cradle,ctx.adminId);
+    const withdrawn=await check([reopened,drive],score(2.5,0,2,1));
+    await checkMember(reopened,withdrawn.snapshot.totals,'return');
+    await page.bringToFront();const corrected=await saveOutcome(page,reader,edition,'cradle',[person(3,2.5),person(2,1)],withdrawn.snapshot,reopened);
+    const final=await check([corrected,drive],score(3.5,2.5,2));
+    await checkMember(corrected,final.snapshot.totals,'refresh');
+    fact(same(withdrawn.keys,[both.keys.at(-1)]) && same(final.keys.at(-1),both.keys.at(-1)) && same(await golf(),priorGolf),
+      'correcting Cradle left the Long Drive award, matches, schedule and individual rounds untouched');
+    return final;
+  } finally {await original.dispose();}
 }
 
 const publicScores = {
-  tied:      { points:[4.5,4.5], labels:['4½','4½'] },
-  corrected: { points:[4,5],     labels:['4','5'] },
+  tied:      { points:[6.5,6.5], labels:['6½','6½'] },
+  corrected: { points:[6,7],     labels:['6','7'] },
 };
 export async function verifyPublicScore(page,tournament,stage,apiUrl=process.env.E2E_SUPABASE_URL) {
   const origin=assertDisposableSupabaseUrl(apiUrl), expected=publicScores[stage];
@@ -175,8 +311,8 @@ async function finishArchive(f,p,expected,singles,controlKeys) {
   await complete();await has(form.locator('#completionMessage'),'Tournament completed and Past Trips published.');
   const snapshot=await f.read.archive(), {edition,results}=snapshot;
   fact(edition?.source_tournament_id===id && edition.status==='completed' && edition.published===true && edition.edition_year===2027 &&
-    edition.expected_points===9 && edition.cardinal_total===4 && edition.silver_total===5 && edition.winner_name==='White' && edition.final_score==='Blue 4 - White 5',
-    'nine reconciled points published against the exact canonical tournament');
+    edition.expected_points===13 && edition.cardinal_total===6 && edition.silver_total===7 && edition.winner_name==='White' && edition.final_score==='Blue 6 - White 7',
+    'all thirteen points reconciled against the exact canonical tournament');
   verifyArchiveSources(snapshot,expected,controlKeys);
   const [front,back]=singles.map(e=>results.find(r=>r.source_segment_id===e.id));
   fact(front.result==='White wins 1 Up' && front.cardinal_entry===f.players[0].name && front.silver_entry===f.players[1].name &&
@@ -184,7 +320,7 @@ async function finishArchive(f,p,expected,singles,controlKeys) {
   await complete(true);await has(form.locator('#completionMessage'),'Completed tournament archive verified without changes.');
   fact(same(await f.read.archive(),snapshot),'replay preserved every generated row, source ID and timestamp');
   await p.public.goto('/past-trips.html');await p.public.locator('#legacy-tab-2027').click();
-  await has(p.public.locator('#legacyDetails'),'Blue 4 - White 5');
+  await has(p.public.locator('#legacyDetails'),'Blue 6 - White 7');
   await verifyPublicSkillsAwards(p.public,results);
   const rendered=await p.public.locator('#legacyDetails .legacy-results article').evaluateAll(nodes=>nodes
     .filter(n=>n.querySelector('small')?.textContent?.startsWith('1v1 - '))
@@ -203,25 +339,46 @@ export async function play2027Rules(f,p) {
   let phase='edition selection';
   try {
     const {organizer,golfers}=ctx;
+    // Historical sentinels deliberately request no old player names or private notes.
+    const history=async()=>{
+      const editions=(await golfers[3].rows('legacy_editions','id,edition_year,updated_at',{published:true,status:'completed'},'id')).filter(e=>e.edition_year!==2027);
+      const rows=await Promise.all(editions.map(e=>golfers[3].rows('legacy_results','id,updated_at',{edition_id:e.id},'id')));
+      fact(editions.length>0 && rows.some(r=>r.length),'previously published editions and rows exist');
+      return {editions,rows};
+    };
+    const priorHistory=await history();
     await adminTool(p.organizer,'skills',target);
-    await wait('opened organizer skills before starting a contest',()=>button(p.organizer,'Start Long Drive').isVisible());
+    const box=skillsBox(p.organizer), choose=box.locator('select[name=contest_kind]');
+    await wait('opened organizer skills before recording either result',async()=>await choose.isVisible() && await choose.isEnabled());
+    fact(same(await choose.locator('option').evaluateAll(nodes=>nodes.map(o=>o.value).sort()),['cradle','long_drive']), 'both canonical contest types are available without scheduling');
+    for(const kind of ['cradle','long_drive']) {
+      await choose.selectOption(kind);
+      fact(!await box.locator('[data-skills=official]').count(), 'viewing a new contest does not show an official result');
+    }
+    await p.partner.setViewportSize({width:390,height:844});
+    await button(p.partner.locator('#memberNav'),'Cup').click();
+    const disclosure=p.partner.locator('#cupView details[data-competition-member="skills"]');
+    if(!await disclosure.evaluate(el=>el.open)) await disclosure.locator(':scope > summary').click();
+    await wait('ordinary player opened Skills',()=>skillsBox(p.partner).getByRole('heading').first().isVisible());
+    fact(!await skillsBox(p.partner).locator('form').count(),'an ordinary player cannot record a skills outcome');
     for (const [id,applies] of [[target,true],[control,false]]) {
       fact(await golfers[3].rpc('is_hereford_cup_2027',{target_tournament:id})===applies,'JWT predicate distinguishes real same-year memberships by exact slug');
       const scope={target_tournament_id:id};
       const [skills,totals,sheet,draft]=await Promise.all(['get_skills_contests','get_competition_totals','get_friday_tee_sheet','get_captain_draft'].map(n=>golfers[3].rpc(n,scope)));
-      fact(skills.contests.length===0 && same(totals,{blue:0,white:0,event_count:0,pending_count:0}) && sheet.sheet===null && draft.status==='not_started' &&
+      fact((skills.outcome_entry===true)===applies && skills.contests.length===0 && same(totals,{blue:0,white:0,event_count:0,pending_count:0}) && sheet.sheet===null && draft.status==='not_started' &&
         (await organizer.rows('matches','id',{tournament_id:id})).length===0,'opening the tournament and its organizer tools created no draft, card, contest or award');
     }
+    verifyOutcomeLedger(await readOutcomeLedger(golfers[3],target),target,[],{blue:0,white:0,event_count:0,pending_count:0});
     fact(!(await f.read.playerRounds()).length && !(await f.read.archive()).edition,'no personal rounds or result archive were seeded');
-    phase='Friday publication';
+    phase='captain draft';
     await draftFour(ctx,target);
+    phase='organizer skills outcomes';
+    const {snapshot:recordedSkills,keys:places}=await playSkillsOutcomes(f,p,ctx);
+    phase='Friday publication';
     await adminTool(p.organizer,'friday',target);
-    const groups=await publishFromEditor(f,p); // review, zero-write proof, explicit Publish, independent member/native readbacks
+    const groups=await publishFromEditor(f,p,recordedSkills); // publishing must leave the saved skills alone
     phase='Friday scoring';
     const friday=await finishFriday(ctx,target,groups);
-    phase='official skills decisions';
-    await noAwardLongDrive(ctx,target);
-    const places=await cradleAwards(ctx,target,[1,0.5,0.5],decision=>confirmCradle(p.organizer,golfers[3],decision));
     phase='canonical Singles and correction';
     const singles=await playSingles(ctx,target,f.course.id,f.tee.id,{target:true,
       score:(i,match,scores)=>postPlayerCard(pages[i],i,match,scores,f.tee.id,f.players[i].id,target),
@@ -232,12 +389,14 @@ export async function play2027Rules(f,p) {
       const finalized=await golfers[i].save({userId:f.players[i].id,matchId:match,courseId:f.course.id,teeId:f.tee.id,courseHandicap:f.players[i].handicap,scores});
       fact(finalized===(i===2),'same-year uncapped match waits for the last assigned save');
     }});
-    const custom=await cradleAwards(ctx,control,[1.5,1,0.5]);
+    await noAwardLongDrive(ctx,control);
+    const custom=await legacyCradleAwards(ctx,control,[1.5,1,0.5]);
     phase='standings and archive';
     const extras=await golfers[3].rpc('get_competition_totals',{target_tournament_id:target});
-    fact(same(extras,{blue:2.5,white:1.5,event_count:3,pending_count:0}),'target extras exclude Texas, Singles and the other edition');
+    fact(same(extras,{blue:4.5,white:3.5,event_count:3,pending_count:0}),'target extras exclude Texas, Singles and the other edition');
     await verifyPublicScore(p.public,f.tournament,'corrected');
     await finishArchive(f,p,[...friday,...places,...singles],singles,[...legacy,...custom]);
+    fact(same(await history(),priorHistory),'recording skills, completing and replaying the Cup preserved earlier published editions and row versions');
     fact((await organizer.rows('legacy_editions','id',{source_tournament_id:control})).length===0,'the second 2027 tournament was never published');
   } catch (error) {
     // Playwright action errors may contain element markup or auth data; only labelling

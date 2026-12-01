@@ -5,20 +5,22 @@ const source=p=>readFile(new URL('../'+p,import.meta.url),'utf8');
 const key='weekend-flow-1';
 const rules='cup-rules-2027-1';
 const play='cup-play-1';
+const skills='skills-result-1';
 test('approved weekend controls cannot be served through a stale Admin or Portal import chain',async()=>{
   const [admin,portal,hub,adminJs,portalJs]=await Promise.all(['admin.html','portal.html','src/competition-hub.js','src/admin.js','src/portal.js'].map(source));
   for(const [html,file] of [[admin,'admin'],[portal,'portal']]){
-    assert.ok(html.includes(`src="src/${file}.js?v=${play}"`),`${file} entrypoint`);
+    assert.ok(html.includes(`src="src/${file}.js?v=${skills}"`),`${file} entrypoint`);
     assert.ok(html.includes(`href="draft-board.css?v=${key}"`),`${file} draft board`);
   }
-  for(const file of ['admin-workspaces.js','admin-workspaces.css','friday-tee-sheet.css','organizer-attention.css'])assert.ok(admin.includes(`${file}?v=${key}`),file);
+  assert.ok(admin.includes(`admin-workspaces.js?v=${skills}`));
+  for(const file of ['admin-workspaces.css','friday-tee-sheet.css','organizer-attention.css'])assert.ok(admin.includes(`${file}?v=${key}`),file);
   for(const file of ['captain-draft','pair-scramble','skills-contests','friday-tee-sheet','organizer-attention']){
-    const release=file==='pair-scramble' ? play : ['captain-draft','organizer-attention'].includes(file) ? key : rules;
+    const release=file==='skills-contests' ? skills : file==='pair-scramble' ? play : ['captain-draft','organizer-attention'].includes(file) ? key : rules;
     assert.ok(hub.includes(`import('./${file}.js?v=${release}')`),file);
     assert.ok((await source(`src/${file}.js`)).includes('function mount('),`real mount in ${file}`);
   }
-  for(const js of [adminJs,portalJs])assert.ok(js.includes(`'./competition-hub.js?v=${play}'`));
-  assert.ok(adminJs.includes(`'./weekend-admin-target.js?v=${play}'`));
+  for(const js of [adminJs,portalJs])assert.ok(js.includes(`'./competition-hub.js?v=${skills}'`));
+  assert.ok(adminJs.includes(`'./weekend-admin-target.js?v=${skills}'`));
   for(const js of [adminJs,portalJs,hub])assert.ok(js.includes(`'./profile-handicap.js?v=${key}'`));
   assert.ok(portal.includes(`href="weekend-next.css?v=${key}"`));
   for(const name of ['weekend-next','weekend-next-cards'])assert.ok(portalJs.includes(`'./${name}.js?v=${play}'`));

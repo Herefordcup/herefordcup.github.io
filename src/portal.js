@@ -8,10 +8,10 @@ import { assertRoundAssignment, holeNumbersForRound, mergePersistedScores, unsav
 import { commentaryForMatch, formatHomeDate, formatHomeDateRange, formatMatchupPlayers, orderHomeMatches } from './home.js?v=itinerary-1';
 import { renderMemberItinerary } from './member-itinerary.js?v=portal-itinerary-days-1';
 import { installWeekendNext } from './weekend-next.js?v=cup-play-1';
-import { installCupMatchups } from './cup-matchups.js?v=cup-play-1';
+import { installCupMatchups } from './cup-matchups.js?v=skills-result-1';
 import { initialCupResults, nativeCupPoints, readCupResults } from './cup-standings.js?v=cup-play-1';
 import { readWeekendMatch } from './weekend-next-cards.js?v=cup-play-1';
-import { installCompetitionTools, readCompetitionSummary } from './competition-hub.js?v=cup-play-1';
+import { installCompetitionTools, readCompetitionSummary } from './competition-hub.js?v=skills-result-1';
 import { avatarInitials, normalizeProfileInput, playerDisplayName, profileAvatarUrl, validateProfilePhoto } from './profile.js?v=player-name-1';
 import { onFileHandicap } from './profile-handicap.js?v=weekend-flow-1';
 import {
@@ -537,6 +537,39 @@ let extraCupPoints;
 let pointsRequest = 0;
 let standingsSync = '', standingsNote = '';
 let cupBoard;
+let memberSkills;
+
+function visibleCupSkills() {
+  const scope = cupPlay && cupScope();
+  return memberSkills && scope && memberSkills.edition === scope.edition && memberSkills.userId === scope.userId && memberSkills.visible() ? memberSkills : null;
+}
+
+// Join the mounted, read-only disclosure to the standings request. It never
+// supplies points: the aggregate still comes from the edition's result ledger.
+function bindCupSkills(view) {
+  memberSkills = view;
+  return () => { if (visibleCupSkills() === view) return refreshCompetitionPoints({ native:true }); };
+}
+
+async function readCupAwards(client, edition, skills, stillCurrent) {
+  const totals = () => readCompetitionSummary(client, edition).catch(() => null);
+  if (!skills) return { points:await totals() };
+
+  // These RPCs have separate database snapshots. Bracket the total with the
+  // contest revisions; if a Save/Reopen crossed it, retry that read just once.
+  const read = () => skills.read().catch(() => null);
+  let sheet = await read();
+  for (let attempt = 0; attempt < 2 && await stillCurrent(); attempt++) {
+    const points = await totals();
+    if (!points || !sheet || !skills.visible() || !await stillCurrent()) return { points, sheet };
+    const next = await read();
+    if (!next || (next.contests.length === sheet.contests.length && next.contests.every((e,i) =>
+      e.id === sheet.contests[i].id && e.revision === sheet.contests[i].revision))) return { points, sheet:next };
+    sheet = next;
+  }
+  return { points:null, sheet }; // Still changing: show the known result, not a mismatched score.
+}
+
 function standingsBoard() {
   const scope = cupPlay && cupScope();
   if (!scope) return null;
@@ -592,9 +625,14 @@ async function refreshCompetitionPoints({ native = false, settled } = {}) {
   }
   const request = ++pointsRequest;
   const current = () => request === pointsRequest && playerData === snapshot && snapshot.tournament?.id === id && session?.user?.id === userId;
+  const skills = visibleCupSkills();
+  skills?.checking();
+  const showSkills = data => { if (skills && visibleCupSkills() === skills) skills.show(data); };
   const checkResults = board && (native || board.pending.size || board.unavailable.size);
-  const verifyNativeActor = async () => {
-    if ((await getCurrentSession())?.user?.id !== userId || !cupScope() || standingsBoard() !== board) throw new Error('Playing account changed');
+  const stillCurrent = async () => {
+    if (!current()) return false;
+    if (cupPlay && ((await getCurrentSession())?.user?.id !== userId || !cupScope() || standingsBoard() !== board)) throw new Error('Playing account changed');
+    return current();
   };
   if (checkResults) {
     standingsSync = 'Checking standings…'; standingsNote = 'Checking Cup standings…';
@@ -603,15 +641,14 @@ async function refreshCompetitionPoints({ native = false, settled } = {}) {
   }
   try {
     const client = await getSupabase();
-    if (cupPlay) await verifyNativeActor();
-    if (!current()) return;
-    const [data, results] = await Promise.all([readCompetitionSummary(client, id).catch(() => null),
+    if (!await stillCurrent()) return;
+    const [{points, sheet}, results] = await Promise.all([readCupAwards(client,id,skills,stillCurrent),
       checkResults ? readCupResults(client,id,board.rows,board.pending).catch(() => null) : null]);
-    if (cupPlay) await verifyNativeActor();
-    if (!current()) return;
+    if (!await stillCurrent()) return;
+    showSkills(sheet);
     const wasChecking = Boolean(standingsSync);
     standingsSync = ''; standingsNote = '';
-    if (data && (!checkResults || results?.complete)) extraCupPoints = { id, userId, ...data }; else standingsUnavailable();
+    if (points && (!checkResults || results?.complete)) extraCupPoints = { id, userId, ...points }; else standingsUnavailable();
     if (checkResults) {
       if (results) {
         board.rows = results.rows; board.unavailable = results.unavailable;
@@ -627,6 +664,7 @@ async function refreshCompetitionPoints({ native = false, settled } = {}) {
     if (wasChecking || standingsSync) setSyncStatus('Synced');
   } catch {
     if (!current()) return;
+    showSkills(null);
     standingsUnavailable();
     if (standingsSync) setSyncStatus(standingsSync, true);
     if (board) {
@@ -2030,7 +2068,8 @@ async function start() {
       const tournament = playerData.tournament;
       const active = playerData.memberships.some(m => m.status === 'active' && m.tournaments?.id === tournament?.id);
       if (!active || !tournament || !session) return null;
-      return { userId: session.user.id, tournament, courses: playerData.courses, client: await getSupabase() };
+      return { userId: session.user.id, tournament, courses: playerData.courses, client: await getSupabase(),
+        bindCupSkills: cupPlay && cupScope() ? bindCupSkills : null };
     });
     setSyncStatus('Synced');
   } catch (error) {
@@ -2053,7 +2092,10 @@ function refreshMembershipAccessFromLifecycle() {
 
 window.addEventListener('focus', refreshMembershipAccessFromLifecycle);
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden) refreshMembershipAccessFromLifecycle();
+  if (!document.hidden) {
+    refreshMembershipAccessFromLifecycle();
+    if (cupPlay && !dashboardView.hidden && !document.querySelector('#cupView').hidden) void refreshCompetitionPoints({ native:true });
+  }
 });
 setInterval(refreshMembershipAccessFromLifecycle, 30000);
 

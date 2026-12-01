@@ -39,6 +39,53 @@ export async function draftFour({organizer,golfers,players}, edition) {
     players.every((p,i)=>done.entries.some(e=>e.id===p.id && e.side===(i%2?'silver':'cardinal'))), 'member read both captains and both picks on their actual sides');
 }
 
+// Tournament-wide reads as an ordinary player: a filter on the expected event alone
+// would hide an extra contest, qualifying entry, or unrequested zero-point place.
+export async function readOutcomeLedger(reader, edition) {
+  const scope={target_tournament_id:edition}, filter={tournament_id:edition};
+  const [sheet,contests,entries,places,awards,totals]=await Promise.all([
+    reader.rpc('get_skills_contests',scope), reader.rows('skills_contests','tournament_id,id,kind,state,revision,counts_for_cup',filter,'kind'),
+    reader.rows('skills_entries','event_id,player_id,stage',filter),
+    reader.rows('skills_places','tournament_id,event_id,source_id,place,player_id,display_name,side,half_points',filter,'source_id'),
+    reader.rows('skills_cup_rows','tournament_id,source_id,event_name,result_label,blue_points,white_points',filter,'display_order'),
+    reader.rpc('get_competition_totals',scope),
+  ]);
+  return {sheet,contests,entries,places,awards,totals};
+}
+
+// Expected players, teams and amounts come from the organizer's test case, not
+// the server's receipt, leaderboard, Cup view, or archive. Only source IDs are generated.
+export function verifyOutcomeLedger({sheet,contests,entries,places,awards,totals}, edition, expected, score) {
+  fact(sheet.tournament_id===edition && sheet.editable===false && sheet.outcome_entry===true && sheet.contests.length===expected.length && contests.length===expected.length,
+    'member saw only the requested contests on the canonical outcome sheet');
+  fact(entries.length===0,'outcome entry did not manufacture qualifying or stage scores');
+  const keys=[];
+  for(const event of expected) {
+    const saved=sheet.contests.find(e=>e.id===event.id && e.kind===event.kind);
+    const stored=contests.find(e=>e.id===event.id && e.kind===event.kind);
+    fact([stored,saved].every(e=>e?.tournament_id===edition && e.revision===event.revision && e.state===event.state &&
+      e.counts_for_cup===(event.state==='confirmed' ? true : null)) && saved.entries.length===0 && saved.podium.length===event.places.length,
+      'member read the exact event, revision, state and number of filled places');
+    for(const [i,p] of event.places.entries()) {
+      const native=places.find(r=>r.event_id===event.id && r.place===i+1), official=saved.podium[i];
+      fact(native?.source_id && official.source_id===native.source_id && [native,official].every(r=>r.tournament_id===edition && r.event_id===event.id &&
+        r.place===i+1 && r.player_id===p.id && r.display_name===p.name && r.side===p.side) && native.half_points===2*p.points && official.points===p.points,
+        'the native placing and member podium name the selected golfer, team and entered amount');
+      const blue=p.side==='cardinal'?p.points:0, white=p.side==='silver'?p.points:0;
+      const group=event.kind==='cradle'?'The Cradle':'Long Drive';
+      const label=`${['1st','2nd','3rd'][i]} · ${p.name} · ${p.side==='cardinal'?'Blue':'White'}`;
+      const award=awards.find(r=>r.source_id===native.source_id);
+      fact(award?.tournament_id===edition && award.event_name===group && award.result_label===label && award.blue_points===blue && award.white_points===white,
+        'the Cup row credits that exact placing to the correct team');
+      keys.push({type:'skills',id:native.source_id,blue,white,group,label});
+    }
+  }
+  fact(places.length===keys.length && awards.length===keys.length && new Set(keys.map(k=>k.id)).size===keys.length,
+    'no duplicate or omitted-place rows in either native ledger');
+  fact(same(totals,score),'member standings agree with the entered outcomes and other finalized events');
+  return keys;
+}
+
 const skillsRows = (reader,edition) => reader.rows('skills_cup_rows','source_id,blue_points,white_points',{tournament_id:edition},'display_order');
 
 export async function noAwardLongDrive({organizer,golfers}, edition) {
@@ -55,7 +102,8 @@ export async function noAwardLongDrive({organizer,golfers}, edition) {
     same(await skillsRows(reader,edition),before),'explicit no-award Long Drive closed without any Cup row');
 }
 
-export async function cradleAwards({organizer,golfers,players}, edition, points, confirm) {
+// Other editions still qualify entrants and confirm three places under their own rules.
+export async function legacyCradleAwards({organizer,golfers,players}, edition, points) {
   const scope={target_tournament_id:edition}, reader=golfers[3];
   const before=await skillsRows(reader,edition);
   const event=await organizer.rpc('start_skills_contest',{...scope,contest_kind:'cradle'});
@@ -71,8 +119,7 @@ export async function cradleAwards({organizer,golfers,players}, edition, points,
     'three actual qualifying results have no official places or Cup awards before confirmation');
   const decision={...scope,target_event_id:event,expected_revision:revision,podium_players:entrants.map(p=>p.id),
     counts_for_cup:true,place_points:points,decision_note:'Organizer verified the final placings.'};
-  if (confirm) await confirm(decision);
-  else await organizer.rpc('confirm_skills_podium',decision);
+  await organizer.rpc('confirm_skills_podium',decision);
   const posted=await get(), rows=await skillsRows(reader,edition);
   fact(posted.state==='confirmed' && posted.counts_for_cup===true && posted.decision_note===decision.decision_note && posted.revision===revision+1 &&
     posted.podium.length===3 && rows.length===before.length+3,'one explicit confirmation posted exactly one podium');
@@ -80,7 +127,8 @@ export async function cradleAwards({organizer,golfers,players}, edition, points,
     const blue=i%2 ? 0 : points[i], white=i%2 ? points[i] : 0;
     fact(p.place===i+1 && p.player_id===entrants[i].id && p.display_name===entrants[i].name && p.side===(i%2?'silver':'cardinal') &&
       p.points===points[i] && rows.some(r=>r.source_id===p.source_id && r.blue_points===blue && r.white_points===white),'member read the official place, player, side and exact award');
-    return {type:'skills',id:p.source_id,blue,white};
+    const label=`${['1st','2nd','3rd'][i]} · ${entrants[i].name} · ${i%2?'White':'Blue'}`;
+    return {type:'skills',id:p.source_id,blue,white,group:'The Cradle',label};
   });
 }
 
@@ -129,10 +177,12 @@ export async function finishFriday({organizer,golfers,players}, edition, groups)
 }
 
 export function verifyArchiveSources({edition,results}, expected, controlKeys) {
-  fact(results.length===9 && expected.length===9 && new Set(expected.map(e=>e.id)).size===9 && expected.every(e=>results.filter(r=>r.edition_id===edition.id && r.public_visible &&
+  const count=type=>expected.filter(e=>e.type===type).length;
+  fact(count('segment')===4 && count('pair_scramble')===2 && count('skills')>0 && results.length===expected.length &&
+    new Set(expected.map(e=>e.id)).size===expected.length && expected.every(e=>results.filter(r=>r.edition_id===edition.id && r.public_visible &&
     (e.type==='segment' ? r.source_segment_id===e.id && r.source_match_id===e.match : r.source_type===e.type && r.source_id===e.id) &&
-    r.cardinal_points===e.blue && r.silver_points===e.white).length===1) &&
-    controlKeys.every(e=>!results.some(r=>r.source_segment_id===e.id || r.source_id===e.id)), 'archive sources: two Texas rows, two tied pairs nines, two Singles nines and three skills places; no control or Long Drive rows');
+    (e.type!=='skills' || (r.event_group===e.group && r.label===e.label)) && r.cardinal_points===e.blue && r.silver_points===e.white).length===1) &&
+    controlKeys.every(e=>!results.some(r=>r.source_segment_id===e.id || r.source_id===e.id)), 'archive sources: each played nine and each entered placing, on its own event and team; no control or extra rows');
 }
 
 export async function playSingles({organizer,golfers,players,adminId}, edition, course, tee, {target,score,correct}) {

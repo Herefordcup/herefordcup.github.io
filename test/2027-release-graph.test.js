@@ -5,6 +5,8 @@ import { readFile } from 'node:fs/promises';
 // Follow the HTML through real static and literal lazy imports. A new HTML entry URL alone
 // will not update an old cached module under an unchanged child URL.
 const root=new URL('../',import.meta.url), rules='cup-rules-2027-1', play='cup-play-1';
+const skills='skills-result-1';
+const outcomeAssets=new Set(['src/skills-contests.js','src/competition-hub.js','src/admin-workspaces.js','src/weekend-admin-target.js','src/admin.js','src/cup-matchups.js','src/portal.js']);
 const matchupAssets=new Set(['src/admin.js','src/app.js','src/past-trips.js','src/portal.js','src/supabase.js','src/competition-hub.js',
   'src/cup-legacy-setup.js','src/cup-matchups.js','src/cup-side-card-model.js','src/cup-side-card.js','src/cup-side-plan.js','src/cup-standings.js','src/pair-scramble.js',
   'src/texas-scramble-planner.js','src/weekend-admin-target.js','src/weekend-next-cards.js','src/weekend-next.js']);
@@ -29,10 +31,10 @@ test('all released pages reach the 2027 competition rules without an old cached 
   function fresh(path){
     if(covered.has(path)||path.endsWith('.html'))return;covered.add(path);
     const edges=inbound.get(path);assert.ok(edges?.length,`Missing release asset: ${path}`);
-    const key=matchupAssets.has(path)?play:rules;
+    const key=outcomeAssets.has(path)?skills:matchupAssets.has(path)?play:rules;
     for(const edge of edges){assert.equal(edge.version,key,`${edge.path} must load ${path} at its released version`);fresh(edge.path);}
   }
-  for(const file of [...required,...matchupAssets])fresh(file);
+  for(const file of [...required,...matchupAssets,...outcomeAssets])fresh(file);
   const portal=await readFile(new URL('portal.html',root),'utf8');
   const shell=await readFile(new URL('src/cup-matchups.js',root),'utf8');
   assert.ok(portal.includes(`href="cup-matchups.css?v=${play}"`),'Portal loads the matchup-list styles');

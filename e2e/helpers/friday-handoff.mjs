@@ -269,29 +269,32 @@ async function noArchiveOrRounds(f) {
     'this edition has no result archive or personal rounds, including standalone rounds');
 }
 
-async function noAwardRows(page, edition, beforePlay) {
-  const empty = await page.evaluate(async ({edition,beforePlay}) => {
+async function noAwardRows(page, edition, beforePlay, priorSkills=[]) {
+  const skills = await page.evaluate(async ({edition,beforePlay}) => {
     const {getSupabase} = await import('/src/supabase.js?v=weekend-flow-1');
     const db = await getSupabase();
     // Zero points can be a real award. Check for rows, not just totals.
-    const queries = ['skills_cup_rows','pair_scramble_cup_rows'].map(table=>
-      db.from(table).select('source_id').eq('tournament_id',edition).limit(1));
+    const queries = [db.from('skills_cup_rows').select('source_id,blue_points,white_points').eq('tournament_id',edition).order('display_order'),
+      db.from('pair_scramble_cup_rows').select('source_id').eq('tournament_id',edition).limit(1)];
     if (beforePlay) queries.push(db.from('texas_scramble_squads')
       .select('match_id,texas_scramble_sessions!inner(tournament_id)').eq('texas_scramble_sessions.tournament_id',edition)
       .or('points.not.is.null,finalized_at.not.is.null').limit(1));
-    return (await Promise.all(queries)).every(r=>!r.error && Array.isArray(r.data) && r.data.length===0);
+    const [awards,...friday]=await Promise.all(queries);
+    if(awards.error || !Array.isArray(awards.data) || !friday.every(r=>!r.error && Array.isArray(r.data) && r.data.length===0)) return null;
+    return awards.data.map(r=>[r.source_id,r.blue_points,r.white_points]);
   },{edition,beforePlay});
-  fact(empty,'there are no award rows for the unplayed or provisional events');
+  fact(same(skills,priorSkills.map(r=>[r.source_id,r.blue_points,r.white_points])), 'Friday planning added no award rows or changes to previously recorded skills');
 }
 
-async function noAwards(f,p,events) {
+async function noAwards(f,p,events,recorded) {
   const [totals,skills] = await Promise.all([readCompetition(p.member,f.tournament.id,'totals'),readCompetition(p.member,f.tournament.id,'skills'),
-    noArchiveOrRounds(f),noAwardRows(p.organizer,f.tournament.id,true)]);
-  fact(totals.blue===0 && totals.white===0 && totals.event_count===events && totals.pending_count===events &&
-    skills.tournament_id===f.tournament.id && skills.contests.length===0,'planning awarded nothing and created no skills result');
+    noArchiveOrRounds(f),noAwardRows(p.organizer,f.tournament.id,true,recorded?.awards)]);
+  const before=recorded?.totals ?? {blue:0,white:0,event_count:0};
+  fact(totals.blue===before.blue && totals.white===before.white && totals.event_count===before.event_count+events && totals.pending_count===events &&
+    skills.tournament_id===f.tournament.id && same(skills.contests,recorded?.sheet.contests ?? []),'planning awarded nothing and did not create or alter any skills result');
 }
 
-export async function publishFromEditor(f,p) {
+export async function publishFromEditor(f,p,recordedSkills) {
   const edition = f.tournament.id, page = p.organizer, box = slot(page,'friday');
   const requests = [];
   const observe = r => {
@@ -303,7 +306,7 @@ export async function publishFromEditor(f,p) {
     const before = await readFridayEvidence(page,edition);
     fact(before.readback.tournament_id===edition && before.readback.sheet===null && !before.matches.length && !before.squads.length && !before.pairs.length && !requests.length,
       'preview did not publish or create a native match');
-    await noAwards(f,p,0);
+    await noAwards(f,p,0,recordedSkills);
     fact((await f.read.matchNotices()).length===0,'preview did not queue a match notice');
     await publishReviewedFriday(box);
     // Squad-level RLS hides other sides from a player. Check all native ledgers as organizer,
@@ -320,7 +323,7 @@ export async function publishFromEditor(f,p) {
       m.tie_rule==='split' && m.started_at===null && m.holes.length===18 && m.holes.every(h=>!h.blue_score && !h.white_score) &&
       m.nines.every(n=>n.settled===false && n.played===0 && n.blue_points===null && n.white_points===null)),
       'published native cards have no submitted scores, settled nines or awards');
-    await noAwards(f,p,1);
+    await noAwards(f,p,1,recordedSkills);
     await verifyFridayDocument(box.locator(`[data-friday-published="${sheet.id}"]`),expected,f.players,groups);
     return groups;
   } finally { page.off('request',observe); }

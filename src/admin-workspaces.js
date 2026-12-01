@@ -36,7 +36,7 @@ const menus = new Map([
   ] }],
   ['tournament', { title: 'Tournament tools', items: [
     ['attention', 'Needs attention', 'Open a missing handicap, unfinished card or unconfirmed contest.'],
-    ['skills', 'Skills contests', 'Record distances, tiebreaks and confirmed awards.'],
+    ['skills', 'Skills contests', 'Record winners and Cup points for Long Drive and The Cradle.'],
     ['rules', 'Playing rules', 'Edit the rules shown to players.'],
     ['commentary', 'Match commentary', 'Manage recaps and commentary settings.'],
     ['legacy', 'Past Trips', 'Edit an edition, result or photo.'],

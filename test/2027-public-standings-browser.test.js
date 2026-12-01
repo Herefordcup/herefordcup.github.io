@@ -26,18 +26,18 @@ test('hosted standings checks accept half-point and integer labels on the real p
 
   const verify = stage => verifyPublicScore(page, edition, stage, origin);
   for (const [stage, totals, labels] of [
-    ['tied', { blue:4.5, white:4.5 }, ['4½','4½']],
-    ['corrected', { blue:4, white:5 }, ['4','5']],
+    ['tied', { blue:6.5, white:6.5 }, ['6½','6½']],
+    ['corrected', { blue:6, white:7 }, ['6','7']],
   ]) {
     feed.totals = totals;
     await verify(stage);
     assert.ok(same(await page.locator('#cardinalTotal:visible, #silverTotal:visible').allInnerTexts(), labels), 'unexpected public score labels');
   }
 
-  // Both of these still render 4 and 5. Neither is the expected numeric receipt for this edition.
-  feed.totals.blue = '4';
+  // Both of these still render 6 and 7. Neither is the expected numeric receipt for this edition.
+  feed.totals.blue = '6';
   await assert.rejects(verify('corrected'), { message:'2027 acceptance: signed-out preview has the expected numeric totals.' });
-  feed.totals.blue = 4;
+  feed.totals.blue = 6;
   feed.tournament.startsOn = '2027-03-19';
   await assert.rejects(verify('corrected'), { message:'2027 acceptance: signed-out preview identifies the canonical edition.' });
   feed.tournament.startsOn = edition.starts_on;

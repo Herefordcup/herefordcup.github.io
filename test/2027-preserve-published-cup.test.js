@@ -76,4 +76,11 @@ test('upgrading a published 048 Pinehurst Cup preserves its actual scorecards, o
     assert.deepEqual(await archive(),original,'an already published archive must not change to reflect new score entry');
     assert.deepEqual(await snapshot(db,columns),before);
   }
+  const skills=(await readdir(migrationDir)).filter(n=>/^(057|058)_.*\.sql$/.test(n)).sort();
+  assert.deepEqual(skills.map(n=>n.slice(0,3)),['057','058']);
+  for(let n=0;n<2;n++) {
+    for(const file of skills) await db.exec(await readFile(new URL(file,migrationDir),'utf8'));
+    assert.deepEqual(await archive(),original,'no republication or revised payout on an old trip');
+    assert.deepEqual(await snapshot(db,columns),before,'outcome-only entry preserves all scores, entries, custom awards, audit and rules on a published trip');
+  }
 });
