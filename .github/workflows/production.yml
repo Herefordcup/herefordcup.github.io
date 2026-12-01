@@ -18,6 +18,10 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - name: Install locked test dependencies
         run: npm ci --include=dev --ignore-scripts
+      - name: Run notification Deno tests
+        run: npx -y deno@2.9.6 test --node-modules-dir=auto supabase/functions/_shared/notification-config.deno.ts supabase/functions/twilio-webhooks/callback-validation.deno.ts
+      - name: Type-check notification Edge Functions
+        run: npx -y deno@2.9.6 check --node-modules-dir=auto supabase/functions/process-notifications/index.ts supabase/functions/twilio-webhooks/index.ts
       - name: Run the complete test suite
         run: npm test
 
@@ -73,11 +77,28 @@ jobs:
           history="$(supabase migration list --remote="$PROJECT_REF")"
           printf '%s\n' "$history"
           printf '%s\n' "$history" | node scripts/verify-migration-history.mjs complete
-      - name: Deploy the commentary Edge Function from the migrated release
+      - name: Deploy and verify Edge Functions from the migrated release
         env:
           PROJECT_REF: ${{ vars.SUPABASE_PROJECT_ID }}
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
-        run: supabase functions deploy generate-match-commentary --remote="$PROJECT_REF" --use-api --yes
+          NOTIFICATION_WORKER_SECRET: ${{ secrets.NOTIFICATION_WORKER_SECRET }}
+        run: |
+          supabase functions deploy twilio-webhooks --remote="$PROJECT_REF" --use-api --yes
+          webhook_functions="$(supabase functions list --remote="$PROJECT_REF")"
+          printf '%s\n' "$webhook_functions"
+          printf '%s\n' "$webhook_functions" | grep -F 'twilio-webhooks'
+          supabase functions deploy process-notifications --remote="$PROJECT_REF" --use-api --yes
+          supabase functions deploy generate-match-commentary --remote="$PROJECT_REF" --use-api --yes
+          functions="$(supabase functions list --remote="$PROJECT_REF")"
+          printf '%s\n' "$functions"
+          printf '%s\n' "$functions" | grep -F 'process-notifications'
+          printf '%s\n' "$functions" | grep -F 'twilio-webhooks'
+          health="$(curl --fail --silent --show-error \
+            -H "Content-Type: application/json" \
+            -H "x-notification-secret: $NOTIFICATION_WORKER_SECRET" \
+            --data '{"action":"health"}' \
+            "https://$PROJECT_REF.supabase.co/functions/v1/process-notifications")"
+          printf '%s' "$health" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const h=JSON.parse(s);if(!h.ready||!h.emailReady)process.exit(1)})"
 
   build:
     needs: migrate

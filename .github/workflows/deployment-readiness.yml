@@ -27,6 +27,7 @@ jobs:
           PROJECT_REF: ${{ vars.SUPABASE_PROJECT_ID }}
           TOKEN_EXPIRES_ON: ${{ vars.SUPABASE_ACCESS_TOKEN_EXPIRES_ON }}
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          NOTIFICATION_WORKER_SECRET: ${{ secrets.NOTIFICATION_WORKER_SECRET }}
         run: |
           set +e
           test "$PROJECT_REF" = "mqulycovrogurvmjcimt" || exit 1
@@ -55,9 +56,25 @@ jobs:
             needs_action=true
             details="$details Database or migration read access failed."
           fi
-          if ! supabase functions list --remote="$PROJECT_REF" > /dev/null 2>&1; then
+          functions="$(supabase functions list --remote="$PROJECT_REF" 2>/dev/null)"
+          if [ $? -ne 0 ]; then
             needs_action=true
             details="$details Edge Function read access failed."
+          elif ! printf '%s\n' "$functions" | grep -Fq 'process-notifications' \
+            || ! printf '%s\n' "$functions" | grep -Fq 'twilio-webhooks'; then
+            needs_action=true
+            details="$details Notification Edge Functions are not both deployed."
+          fi
+          health="$(curl --fail --silent --show-error \
+            -H "Content-Type: application/json" \
+            -H "x-notification-secret: $NOTIFICATION_WORKER_SECRET" \
+            --data '{"action":"health"}' \
+            "https://$PROJECT_REF.supabase.co/functions/v1/process-notifications" 2>/dev/null)"
+          if [ $? -ne 0 ] || ! printf '%s' "$health" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const h=JSON.parse(s);if(!h.ready||!h.emailReady)process.exit(1)})"; then
+            needs_action=true
+            details="$details Notification worker health failed."
+          else
+            printf '%s\n' "$health"
           fi
 
           echo "needs_action=$needs_action" >> "$GITHUB_OUTPUT"

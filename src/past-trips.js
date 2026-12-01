@@ -1,4 +1,4 @@
-import { loadLegacyArchive, legacyPhotoUrl } from './supabase.js?v=cup-play-1';
+import { loadLegacyArchive, legacyPhotoUrl } from './supabase.js?v=draft-notifications-1';
 import { renderLegacyArchive } from './legacy.js?v=skills-place-archive-1';
 
 const target = {

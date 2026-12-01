@@ -5,6 +5,8 @@ import { notificationPreferencesOrNull } from '../src/supabase.js';
 
 const migrationUrl = new URL('../supabase/migrations/017_member_email_notifications.sql', import.meta.url);
 const edgeFunctionUrl = new URL('../supabase/functions/process-notifications/index.ts', import.meta.url);
+const twilioWebhookUrl = new URL('../supabase/functions/twilio-webhooks/index.ts', import.meta.url);
+const notificationConfigUrl = new URL('../supabase/functions/_shared/notification-config.ts', import.meta.url);
 const appsScriptUrl = new URL('../google-apps-script/notification-worker.gs', import.meta.url);
 const portalUrl = new URL('../portal.html', import.meta.url);
 const portalScriptUrl = new URL('../src/portal.js', import.meta.url);
@@ -117,7 +119,34 @@ test('Apps Script worker sends through the dedicated Gmail account without loggi
   assert.doesNotMatch(source, /herefordcup@gmail\.com/i, 'sender address is implicit in the authorized account');
 });
 
-test('members can manage email notification preferences without accessing delivery records', async () => {
+test('SMS dispatch is server-only, kill-switched by default, and records acceptance separately from delivery', async () => {
+  const [[, processSource, appsScript], webhookSource, config, notificationConfig] = await Promise.all([
+    sources(), readFile(twilioWebhookUrl, 'utf8'), readFile(supabaseConfigUrl, 'utf8'), readFile(notificationConfigUrl, 'utf8'),
+  ]);
+  assert.match(processSource, /input\.action === 'health'/);
+  assert.match(notificationConfig, /NOTIFICATION_SMS_ENABLED/);
+  assert.match(notificationConfig, /TWILIO_AUTH_TOKEN/);
+  assert.match(notificationConfig, /ready:\s*emailReady\s*&&\s*\(!smsEnabled\s*\|\|\s*smsReady\)/);
+  assert.match(processSource, /input\.action === 'dispatch_sms'/);
+  assert.match(processSource, /rpc\('claim_sms_notification_deliveries'/);
+  assert.match(processSource, /auth\.admin\.getUserById/);
+  assert.match(processSource, /phone_confirmed_at/);
+  assert.match(processSource, /api\.twilio\.com\/2010-04-01\/Accounts/);
+  assert.match(processSource, /MessagingServiceSid/);
+  assert.match(processSource, /StatusCallback/);
+  assert.match(processSource, /rpc\('complete_sms_notification_deliveries'/);
+  assert.match(processSource, /status:\s*'unknown'/);
+  assert.doesNotMatch(processSource, /console\.(?:log|info|debug)/);
+  assert.ok(appsScript.indexOf("action: 'dispatch_sms'") < appsScript.indexOf('MailApp.getRemainingDailyQuota()'));
+  assert.match(webhookSource, /from 'npm:twilio@/);
+  assert.match(webhookSource, /validateRequest/);
+  assert.match(webhookSource, /x-twilio-signature/i);
+  assert.match(webhookSource, /rpc\('record_sms_delivery_status'/);
+  assert.doesNotMatch(webhookSource, /console\.(?:log|info|debug)/);
+  assert.match(config, /\[functions\.twilio-webhooks\][\s\S]*verify_jwt\s*=\s*false/i);
+});
+
+test('members can manage notification channels and verify a phone without browser access to delivery records', async () => {
   const [html, portal, supabase] = await Promise.all([
     readFile(portalUrl, 'utf8'),
     readFile(portalScriptUrl, 'utf8'),
@@ -127,9 +156,29 @@ test('members can manage email notification preferences without accessing delive
   assert.match(html, /name="remindersEnabled"/);
   assert.match(html, /name="scheduleUpdatesEnabled"/);
   assert.match(html, /name="newMemberAdminEnabled"/);
+  assert.match(html, /name="draftPickChannel" value="email"/);
+  assert.match(html, /name="draftPickChannel" value="sms"/);
+  assert.match(html, /name="draftPickChannel" value="both"/);
+  assert.match(html, /name="draftPickChannel" value="off"/);
+  assert.match(html, /id="notificationSmsAvailability"/);
+  assert.match(html, /name="smsConsent"/);
+  assert.match(html, /STOP opts you out[^<]*After START, organizer clearance and explicit re-consent are required/i);
+  assert.doesNotMatch(html, /START to resume/i);
+  assert.match(html, /id="notificationPhone"/);
+  assert.match(html, /id="notificationPhoneOtp"/);
   assert.match(portal, /saveNotificationPreferences/);
+  assert.match(portal, /requestNotificationPhoneVerification/);
+  assert.match(portal, /confirmNotificationPhoneVerification/);
   assert.match(portal, /playerData\.notificationPreferences/);
-  assert.match(supabase, /from\('notification_preferences'\)/);
-  assert.match(supabase, /export async function saveNotificationPreferences/);
+  assert.match(portal, /sms_rollout_available/);
+  assert.match(portal, /smsChannels[\s\S]{0,300}\.disabled/);
+  assert.match(supabase, /rpc\('get_notification_preferences'/);
+  assert.match(supabase, /rpc\('save_notification_preferences'/);
+  assert.match(supabase, /auth\.updateUser\(\{ phone/);
+  assert.match(supabase, /auth\.verifyOtp/);
+  assert.doesNotMatch(supabase, /from\('notification_preferences'\)\.upsert/);
   assert.doesNotMatch(supabase, /from\('notification_(?:jobs|deliveries)'\)/);
+  assert.match(html, /portal\.css\?v=draft-notifications-1/);
+  assert.match(html, /src\/portal\.js\?v=draft-notifications-1/);
+  assert.match(portal, /supabase\.js\?v=draft-notifications-1/);
 });

@@ -1,9 +1,393 @@
 {
   "version": "5",
+  "specifiers": {
+    "npm:@electric-sql/pglite@0.6.0": "0.6.0",
+    "npm:@playwright/test@1.65.1": "1.65.1",
+    "npm:twilio@5.10.4": "5.10.4"
+  },
+  "npm": {
+    "@electric-sql/pglite@0.6.0": {
+      "integrity": "sha512-g3tAPFjRLEdN1g5FvawTl4ETo9LtmVwBRUJYnH6Erl6mhlKFRGB2mYhPABffIuXMYxki64mX0Al8U4UFUhuYDQ==",
+      "tarball": "https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/@electric-sql/pglite/-/pglite-0.6.0.tgz"
+    },
+    "@playwright/test@1.65.1": {
+      "integrity": "sha512-y+NCIRm2LvY4slUVWvGh1nujJ8RF/hEisIsq2mtUPgdQC4L701bq5hZGMhrpeXjACvwvO9tj5dJqhvM6TP9lbw==",
+      "dependencies": [
+        "playwright"
+      ],
+      "bin": true,
+      "tarball": "https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/@playwright/test/-/test-1.65.1.tgz"
+    },
+    "agent-base@6.0.2": {
+      "integrity": "49fff58577cfee3f37176feab4c22e00f86d7f77",
+      "dependencies": [
+        "debug"
+      ],
+      "tarball": "https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/agent-base/-/agent-base-6.0.2.tgz"
+    },
+    "asynckit@0.4.0": {
+      "integrity": "c79ed97f7f34cb8f2ba1bc9790bcc366474b4b79",
+      "tarball": "https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/asynckit/-/asynckit-0.4.0.tgz"
+    },
+    "axios@1.21.1": {
+      "integrity": "sha512-6eI5Q/Y4u/Um9dDlsRoq5pY2rxnUTv+L4PpLitnbk/i4jb3MxLZ5CsN5Ih3IysbeRYK4pR+P7qfMsOQl9fwwFQ==",
+      "dependencies": [
+        "follow-redirects",
+        "form-data",
+        "https-proxy-agent",
+        "proxy-from-env"
+      ],
+      "tarball": "https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/axios/-/axios-1.21.1.tgz"
+    },
+    "buffer-equal-constant-time@1.0.1": {
+      "integrity": "f8e71132f7ffe6e01a5c9697a4c6f3e48d5cc819",
+      "tarball": "https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/buffer-equal-constant-time/-/buffer-equal-constant-time-1.0.1.tgz"
+    },
+    "call-bind-apply-helpers@1.0.2": {
+      "integrity": "4b5428c222be985d79c3d82657479dbe0b59b2d6",
+      "dependencies": [
+        "es-errors",
+        "function-bind"
+      ],
+      "tarball": "https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/call-bind-apply-helpers/-/call-bind-apply-helpers-1.0.2.tgz"
+    },
+    "call-bound@1.0.4": {
+      "integrity": "238de935d2a2a692928c538c7ccfa91067fd062a",
+      "dependencies": [
+        "call-bind-apply-helpers",
+        "get-intrinsic"
+      ],
+      "tarball": "https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/call-bound/-/call-bound-1.0.4.tgz"
+    },
+    "combined-stream@1.0.8": {
+      "integrity": "c3d45a8b34fd730631a110a8a2520682b31d5a7f",
+      "dependencies": [
+        "delayed-stream"
+      ],
+      "tarball": "https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/combined-stream/-/combined-stream-1.0.8.tgz"
+    },
+    "dayjs@1.11.23": {
+      "integrity": "b0a363506dde5f36cf5075e42ebe8115165a8c79",
+      "tarball": "https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/dayjs/-/dayjs-1.11.23.tgz"
+    },
+    "debug@4.4.3": {
+      "integrity": "c6ae432d9bd9662582fce08709b038c58e9e3d6a",
+      "dependencies": [
+        "ms"
+      ],
+      "tarball": "https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/debug/-/debug-4.4.3.tgz"
+    },
+    "delayed-stream@1.0.0": {
+      "integrity": "df3ae199acadfb7d440aaae0b29e2272b24ec619",
+      "tarball": "https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/delayed-stream/-/delayed-stream-1.0.0.tgz"
+    },
+    "dunder-proto@1.0.1": {
+      "integrity": "d7ae667e1dc83482f8b70fd0f6eefc50da30f58a",
+      "dependencies": [
+        "call-bind-apply-helpers",
+        "es-errors",
+        "gopd"
+      ],
+      "tarball": "https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/dunder-proto/-/dunder-proto-1.0.1.tgz"
+    },
+    "ecdsa-sig-formatter@1.0.11": {
+      "integrity": "ae0f0fa2d85045ef14a817daa3ce9acd0489e5bf",
+      "dependencies": [
+        "safe-buffer"
+      ],
+      "tarball": "https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/ecdsa-sig-formatter/-/ecdsa-sig-formatter-1.0.11.tgz"
+    },
+    "es-define-property@1.0.1": {
+      "integrity": "983eb2f9a6724e9303f61addf011c72e09e0b0fa",
+      "tarball": "https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/es-define-property/-/es-define-property-1.0.1.tgz"
+    },
+    "es-errors@1.3.0": {
+      "integrity": "05f75a25dab98e4fb1dcd5e1472c0546d5057c8f",
+      "tarball": "https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/es-errors/-/es-errors-1.3.0.tgz"
+    },
+    "es-object-atoms@1.1.2": {
+      "integrity": "a2d0b373205724dfa525d23b0c3e1b1ca582c99b",
+      "dependencies": [
+        "es-errors"
+      ],
+      "tarball": "https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/es-object-atoms/-/es-object-atoms-1.1.2.tgz"
+    },
+    "es-set-tostringtag@2.1.0": {
+      "integrity": "f31dbbe0c183b00a6d26eb6325c810c0fd18bd4d",
+      "dependencies": [
+        "es-errors",
+        "get-intrinsic",
+        "has-tostringtag",
+        "hasown"
+      ],
+      "tarball": "https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/es-set-tostringtag/-/es-set-tostringtag-2.1.0.tgz"
+    },
+    "follow-redirects@1.16.3": {
+      "integrity": "sha512-toOSoqN6d51Wjf1aOFJYcoVv1aND9rj/CwjLU0Vz40oDuSpWDayCeKe4JpL5NL0WdFvoOOCI3BRo69HahjbR1A==",
+      "tarball": "https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/follow-redirects/-/follow-redirects-1.16.3.tgz"
+    },
+    "form-data@4.0.6": {
+      "integrity": "28e864e1b786dbebb68db1f452f9635278665827",
+      "dependencies": [
+        "asynckit",
+        "combined-stream",
+        "es-set-tostringtag",
+        "hasown",
+        "mime-types"
+      ],
+      "tarball": "https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/form-data/-/form-data-4.0.6.tgz"
+    },
+    "function-bind@1.1.2": {
+      "integrity": "2c02d864d97f3ea6c8830c464cbd11ab6eab7a1c",
+      "tarball": "https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/function-bind/-/function-bind-1.1.2.tgz"
+    },
+    "get-intrinsic@1.3.0": {
+      "integrity": "743f0e3b6964a93a5491ed1bffaae054d7f98d01",
+      "dependencies": [
+        "call-bind-apply-helpers",
+        "es-define-property",
+        "es-errors",
+        "es-object-atoms",
+        "function-bind",
+        "get-proto",
+        "gopd",
+        "has-symbols",
+        "hasown",
+        "math-intrinsics"
+      ],
+      "tarball": "https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/get-intrinsic/-/get-intrinsic-1.3.0.tgz"
+    },
+    "get-proto@1.0.1": {
+      "integrity": "150b3f2743869ef3e851ec0c49d15b1d14d00ee1",
+      "dependencies": [
+        "dunder-proto",
+        "es-object-atoms"
+      ],
+      "tarball": "https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/get-proto/-/get-proto-1.0.1.tgz"
+    },
+    "gopd@1.2.0": {
+      "integrity": "89f56b8217bdbc8802bd299df6d7f1081d7e51a1",
+      "tarball": "https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/gopd/-/gopd-1.2.0.tgz"
+    },
+    "has-symbols@1.1.0": {
+      "integrity": "fc9c6a783a084951d0b971fe1018de813707a338",
+      "tarball": "https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/has-symbols/-/has-symbols-1.1.0.tgz"
+    },
+    "has-tostringtag@1.0.2": {
+      "integrity": "2cdc42d40bef2e5b4eeab7c01a73c54ce7ab5abc",
+      "dependencies": [
+        "has-symbols"
+      ],
+      "tarball": "https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/has-tostringtag/-/has-tostringtag-1.0.2.tgz"
+    },
+    "hasown@2.0.4": {
+      "integrity": "8c62d8cb90beb2aad5d0a5b67581ad9854c3f003",
+      "dependencies": [
+        "function-bind"
+      ],
+      "tarball": "https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/hasown/-/hasown-2.0.4.tgz"
+    },
+    "https-proxy-agent@5.0.1": {
+      "integrity": "c59ef224a04fe8b754f3db0063a25ea30d0005d6",
+      "dependencies": [
+        "agent-base",
+        "debug"
+      ],
+      "tarball": "https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/https-proxy-agent/-/https-proxy-agent-5.0.1.tgz"
+    },
+    "jsonwebtoken@9.0.3": {
+      "integrity": "6cd57ab01e9b0ac07cb847d53d3c9b6ee31f7ae2",
+      "dependencies": [
+        "jws",
+        "lodash.includes",
+        "lodash.isboolean",
+        "lodash.isinteger",
+        "lodash.isnumber",
+        "lodash.isplainobject",
+        "lodash.isstring",
+        "lodash.once",
+        "ms",
+        "semver"
+      ],
+      "tarball": "https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/jsonwebtoken/-/jsonwebtoken-9.0.3.tgz"
+    },
+    "jwa@2.0.1": {
+      "integrity": "bf8176d1ad0cd72e0f3f58338595a13e110bc804",
+      "dependencies": [
+        "buffer-equal-constant-time",
+        "ecdsa-sig-formatter",
+        "safe-buffer"
+      ],
+      "tarball": "https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/jwa/-/jwa-2.0.1.tgz"
+    },
+    "jws@4.0.1": {
+      "integrity": "07edc1be8fac20e677b283ece261498bd38f0690",
+      "dependencies": [
+        "jwa",
+        "safe-buffer"
+      ],
+      "tarball": "https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/jws/-/jws-4.0.1.tgz"
+    },
+    "lodash.includes@4.3.0": {
+      "integrity": "60bb98a87cb923c68ca1e51325483314849f553f",
+      "tarball": "https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/lodash.includes/-/lodash.includes-4.3.0.tgz"
+    },
+    "lodash.isboolean@3.0.3": {
+      "integrity": "6c2e171db2a257cd96802fd43b01b20d5f5870f6",
+      "tarball": "https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/lodash.isboolean/-/lodash.isboolean-3.0.3.tgz"
+    },
+    "lodash.isinteger@4.0.4": {
+      "integrity": "619c0af3d03f8b04c31f5882840b77b11cd68343",
+      "tarball": "https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/lodash.isinteger/-/lodash.isinteger-4.0.4.tgz"
+    },
+    "lodash.isnumber@3.0.3": {
+      "integrity": "3ce76810c5928d03352301ac287317f11c0b1ffc",
+      "tarball": "https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/lodash.isnumber/-/lodash.isnumber-3.0.3.tgz"
+    },
+    "lodash.isplainobject@4.0.6": {
+      "integrity": "7c526a52d89b45c45cc690b88163be0497f550cb",
+      "tarball": "https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/lodash.isplainobject/-/lodash.isplainobject-4.0.6.tgz"
+    },
+    "lodash.isstring@4.0.1": {
+      "integrity": "d527dfb5456eca7cc9bb95d5daeaf88ba54a5451",
+      "tarball": "https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/lodash.isstring/-/lodash.isstring-4.0.1.tgz"
+    },
+    "lodash.once@4.1.1": {
+      "integrity": "0dd3971213c7c56df880977d504c88fb471a97ac",
+      "tarball": "https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/lodash.once/-/lodash.once-4.1.1.tgz"
+    },
+    "math-intrinsics@1.1.0": {
+      "integrity": "a0dd74be81e2aa5c2f27e65ce283605ee4e2b7f9",
+      "tarball": "https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/math-intrinsics/-/math-intrinsics-1.1.0.tgz"
+    },
+    "mime-db@1.52.0": {
+      "integrity": "bbabcdc02859f4987301c856e3387ce5ec43bf70",
+      "tarball": "https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/mime-db/-/mime-db-1.52.0.tgz"
+    },
+    "mime-types@2.1.35": {
+      "integrity": "381a871b62a734450660ae3deee44813f70d959a",
+      "dependencies": [
+        "mime-db"
+      ],
+      "tarball": "https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/mime-types/-/mime-types-2.1.35.tgz"
+    },
+    "ms@2.1.3": {
+      "integrity": "574c8138ce1d2b5861f0b44579dbadd60c6615b2",
+      "tarball": "https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/ms/-/ms-2.1.3.tgz"
+    },
+    "object-inspect@1.14.0": {
+      "integrity": "sha512-IVgHNlp/jwQX271+Xzoq9LZNTWXxZK+cEOrGBOBxXNbn7fapnZ+Ts6TVMgNOuAezwG2wdtnMX97tTPK6VEnuOQ==",
+      "tarball": "https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/object-inspect/-/object-inspect-1.14.0.tgz"
+    },
+    "playwright-core@1.65.1": {
+      "integrity": "sha512-hqPpz7blSMPxWVdoeE1yiBSzXsKiVOd2k+kjCvmUywD2GPO2Dd9HfcWnq9NN0GHbNZDFgZ9JfBFr+X5/BLo0qw==",
+      "bin": true,
+      "tarball": "https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/playwright-core/-/playwright-core-1.65.1.tgz"
+    },
+    "playwright@1.65.1": {
+      "integrity": "sha512-vJ1FuoOrNwOKHUIVEvSt3jT1L+wjjDpwhwIstKtfvTh8XIG4FG4bIFuvNdMxi81LGfAhUgUZleVFaOLY4RIUUw==",
+      "dependencies": [
+        "playwright-core"
+      ],
+      "bin": true,
+      "tarball": "https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/playwright/-/playwright-1.65.1.tgz"
+    },
+    "proxy-from-env@2.1.0": {
+      "integrity": "a7487568adad577cfaaa7e88c49cab3ab3081aba",
+      "tarball": "https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/proxy-from-env/-/proxy-from-env-2.1.0.tgz"
+    },
+    "qs@6.17.1": {
+      "integrity": "sha512-jd3COkaKVgGUW+ZHyEHCG9bH7RoaaiWuMgzsIBjUMVjLAaWGWpoUAVwljVvBHxRu/2qEHnadLGZrkutYUBPQJA==",
+      "dependencies": [
+        "es-define-property",
+        "side-channel"
+      ],
+      "tarball": "https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/qs/-/qs-6.17.1.tgz"
+    },
+    "safe-buffer@5.2.1": {
+      "integrity": "1eaf9fa9bdb1fdd4ec75f58f9cdb4e6b7827eec6",
+      "tarball": "https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/safe-buffer/-/safe-buffer-5.2.1.tgz"
+    },
+    "scmp@2.1.0": {
+      "integrity": "37b8e197c425bdeb570ab91cc356b311a11f9c9a",
+      "deprecated": true,
+      "tarball": "https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/scmp/-/scmp-2.1.0.tgz"
+    },
+    "semver@7.8.6": {
+      "integrity": "sha512-9lpSSU4Mly3mrtruwLs1eLK6+gzbzqeBFwRNjIjE+9LuDpWdYctrQlQ3ej1Ilgi7gknpsTRnPoLP8DpCHqHIJw==",
+      "bin": true,
+      "tarball": "https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/semver/-/semver-7.8.6.tgz"
+    },
+    "side-channel-list@1.0.1": {
+      "integrity": "c2e0b5a14a540aebee3bbc6c3f8666cc9b509127",
+      "dependencies": [
+        "es-errors",
+        "object-inspect"
+      ],
+      "tarball": "https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/side-channel-list/-/side-channel-list-1.0.1.tgz"
+    },
+    "side-channel-map@1.0.1": {
+      "integrity": "d6bb6b37902c6fef5174e5f533fab4c732a26f42",
+      "dependencies": [
+        "call-bound",
+        "es-errors",
+        "get-intrinsic",
+        "object-inspect"
+      ],
+      "tarball": "https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/side-channel-map/-/side-channel-map-1.0.1.tgz"
+    },
+    "side-channel-weakmap@1.0.2": {
+      "integrity": "11dda19d5368e40ce9ec2bdc1fb0ecbc0790ecea",
+      "dependencies": [
+        "call-bound",
+        "es-errors",
+        "get-intrinsic",
+        "object-inspect",
+        "side-channel-map"
+      ],
+      "tarball": "https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/side-channel-weakmap/-/side-channel-weakmap-1.0.2.tgz"
+    },
+    "side-channel@1.1.1": {
+      "integrity": "ea02c62e05dc4bea67d4442f0fb71ee192f8e0ab",
+      "dependencies": [
+        "es-errors",
+        "object-inspect",
+        "side-channel-list",
+        "side-channel-map",
+        "side-channel-weakmap"
+      ],
+      "tarball": "https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/side-channel/-/side-channel-1.1.1.tgz"
+    },
+    "twilio@5.10.4": {
+      "integrity": "sha512-5dUsT3/O1+WxyJop2a6a4r92NAgtEQL7+oSU4t466NPhDaPOOBH/uomxnYHD5GWouYo7CZ/B7XSOwlhEUAHpWg==",
+      "dependencies": [
+        "axios",
+        "dayjs",
+        "https-proxy-agent",
+        "jsonwebtoken",
+        "qs",
+        "scmp",
+        "xmlbuilder"
+      ],
+      "tarball": "https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/twilio/-/twilio-5.10.4.tgz"
+    },
+    "xmlbuilder@13.0.2": {
+      "integrity": "02ae33614b6a047d1c32b5389c1fdacb2bce47a7",
+      "tarball": "https://ms-feed-25.pkgs.visualstudio.com/1es-public/_packaging/npm-public/npm/registry/xmlbuilder/-/xmlbuilder-13.0.2.tgz"
+    }
+  },
   "redirects": {
     "https://esm.sh/@supabase/supabase-js@2": "https://esm.sh/@supabase/supabase-js@2.119.0"
   },
   "remote": {
     "https://esm.sh/@supabase/supabase-js@2.119.0": "5b053344a262b305cfd47fdd75b3d244e47983d70fd7f7e68dc4dbbb98bc90bc"
+  },
+  "workspace": {
+    "packageJson": {
+      "dependencies": [
+        "npm:@electric-sql/pglite@0.6.0",
+        "npm:@playwright/test@1.65.1"
+      ]
+    }
   }
 }

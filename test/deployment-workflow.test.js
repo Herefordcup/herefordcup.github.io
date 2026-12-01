@@ -28,10 +28,16 @@ test('production deploy runs only on main and strictly gates build and Pages dep
   assert.match(workflow, /deploy:\s*[\s\S]*needs: build[\s\S]*pages: write[\s\S]*id-token: write[\s\S]*deploy-pages/);
 });
 
-test('a clean production test job installs the locked test dependencies before running the suite', () => {
-  const testJob = /^  test:\s*\r?\n([\s\S]*?)(?=^  migrate:)/m.exec(workflow)?.[1] ?? '';
+test('a clean production test job installs dependencies, runs six pinned Deno tests and check, then the full suite', () => {
+  const testJob = /^  test:\s*\n([\s\S]*?)(?=^  migrate:)/m.exec(workflow)?.[1] ?? '';
   const steps = [...testJob.matchAll(/^\s*run:\s*(.+?)\s*$/gm)].map(match => match[1].trim());
-  assert.deepEqual(steps.slice(0, 2), ['npm ci --include=dev --ignore-scripts', 'npm test']);
+  assert.deepEqual(steps.slice(0, 4), [
+    'npm ci --include=dev --ignore-scripts',
+    'npx -y deno@2.9.6 test --node-modules-dir=auto supabase/functions/_shared/notification-config.deno.ts supabase/functions/twilio-webhooks/callback-validation.deno.ts',
+    'npx -y deno@2.9.6 check --node-modules-dir=auto supabase/functions/process-notifications/index.ts supabase/functions/twilio-webhooks/index.ts',
+    'npm test',
+  ]);
+  assert.doesNotMatch(testJob,/npx -y deno(?!@2\.9\.6)/);
 });
 
 test('production mutation paths are serialized, exact-project-scoped, and use step-scoped secrets', () => {
@@ -80,7 +86,7 @@ test('migration history parser rejects incomplete, divergent, and unexpected his
   const playingRulesRelease = [...weekendRelease,'049','050','051','052'];
   const sideCards = [...playingRulesRelease,'053','054','055'];
   const matchupRelease=[...sideCards,'056'];
-  assert.deepEqual(local, [...matchupRelease,'057','058']);
+  assert.deepEqual(local, [...matchupRelease,'057','058','059']);
   assert.doesNotThrow(() => verifyMigrationHistory('prefix', listOutput(local, matchupRelease), local));
   assert.throws(() => verifyMigrationHistory('complete', listOutput(local, matchupRelease), local), /every checked-out migration/);
   assert.doesNotThrow(() => verifyMigrationHistory('prefix', listOutput(local, sideCards), local));
@@ -134,6 +140,9 @@ test('daily deployment readiness reports expiring or under-scoped credentials wi
   assert.match(readiness, /SUPABASE_ACCESS_TOKEN_EXPIRES_ON/);
   assert.match(readiness, /functions list --remote="\$PROJECT_REF"/);
   assert.match(readiness, /migration list --remote="\$PROJECT_REF"/);
+  assert.match(readiness, /NOTIFICATION_WORKER_SECRET/);
+  assert.match(readiness, /\"action\":\"health\"/);
+  assert.match(readiness, /emailReady/);
   assert.match(readiness, /issues: write[\s\S]*gh issue/);
   assert.ok(readiness.includes('GH_REPO: ${{ github.repository }}'));
   assert.ok(readiness.includes('gh issue list --search "\\"$title\\" in:title" --state all'));
@@ -141,7 +150,17 @@ test('daily deployment readiness reports expiring or under-scoped credentials wi
   assert.doesNotMatch(readiness, /db push|functions deploy|migration repair/);
 });
 
-test('production deploys the commentary Edge Function after migration verification and before Pages build', () => {
+test('production deploys notification functions after migration verification, reads them back, and passes health before Pages', () => {
+  assert.match(
+    workflow,
+    /verify-migration-history\.mjs complete[\s\S]*functions deploy twilio-webhooks --remote="\$PROJECT_REF" --use-api --yes[\s\S]*functions list --remote="\$PROJECT_REF"[\s\S]*grep -F 'twilio-webhooks'[\s\S]*functions deploy process-notifications --remote="\$PROJECT_REF" --use-api --yes/,
+  );
+  assert.match(workflow, /functions deploy process-notifications[\s\S]*functions list --remote="\$PROJECT_REF"[\s\S]*grep -F 'process-notifications'[\s\S]*grep -F 'twilio-webhooks'/);
+  assert.match(workflow, /x-notification-secret: \$NOTIFICATION_WORKER_SECRET[\s\S]*\"action\":\"health\"/);
+  assert.match(workflow, /emailReady[\s\S]*build:\s*[\s\S]*needs: migrate/);
+});
+
+test('production keeps commentary deployment in the migrated Edge Function release before Pages build', () => {
   assert.match(
     workflow,
     /verify-migration-history\.mjs complete[\s\S]*functions deploy generate-match-commentary --remote="\$PROJECT_REF" --use-api --yes[\s\S]*build:\s*[\s\S]*needs: migrate/,
