@@ -1,6 +1,6 @@
 import { assignedWeekendCards, readWeekendCards, readWeekendMatch } from './weekend-next-cards.js?v=cup-play-1';
 import { assignedSegmentsForPlayer } from './member.js?v=member-role-1';
-import { readCompetitionPlayers } from './competition-hub.js?v=cup-play-1';
+import { readCompetitionPlayers } from './competition-hub.js?v=skills-result-1';
 import { formatHomeDate } from './home.js?v=itinerary-1';
 
 const range = (start, end) => start && end ? `Holes ${start}–${end}` : '';

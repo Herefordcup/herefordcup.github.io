@@ -3,8 +3,8 @@ import { createCupPlanTee, individualCupNines, newCupPlanEntryError } from './cu
 import { createLegacyRoundSetup } from './cup-legacy-setup.js?v=cup-play-1';
 import { bindCupNine, cupNineError, cupPlanApplies, cupPlanHelp, newCupNine, singleNineBounds } from './match-planning.js?v=cup-rules-2027-1';
 import { onFileHandicap } from './profile-handicap.js?v=weekend-flow-1';
-import { installCompetitionTools, readCompetitionPlayers, readCompetitionSummary } from './competition-hub.js?v=cup-play-1';
-import { readWeekendTarget, checkWeekendTarget, openWeekendTarget, verifyRetainedTarget, verifyNativeTarget, pinAdminData, adminCompetitionRoutes, unavailable } from './weekend-admin-target.js?v=cup-play-1';
+import { installCompetitionTools, readCompetitionPlayers, readCompetitionSummary } from './competition-hub.js?v=skills-result-1';
+import { readWeekendTarget, checkWeekendTarget, openWeekendTarget, verifyRetainedTarget, verifyNativeTarget, pinAdminData, adminCompetitionRoutes, unavailable } from './weekend-admin-target.js?v=skills-result-1';
 import { selectActiveTournament } from './member.js?v=member-role-1';
 import { isFirstVenueOnly, scrambleLocalStart, scrambleLockReason } from './texas-scramble-planner.js?v=cup-play-1';
 import { isCup2027, allowedCupTee, hasTexasRating, isCupFriday } from './cup-2027-rules.js?v=cup-rules-2027-1';
@@ -2752,7 +2752,7 @@ async function start() {
       const memberships = globalAdministrator ? adminData.tournaments.map(tournaments=>({status:'active',tournaments})) : playerData.memberships.filter(m=>m.role==='admin');
       const tournament = competitionEdition ? checkWeekendTarget({edition:competitionEdition},adminData) : selectActiveTournament(memberships);
       return tournament && {userId:session.user.id,tournament,courses:playerData.courses || adminData.courses,client:await getSupabase()};
-    },installCompetitionTools,readCompetitionPlayers,refuseRoute);
+    },installCompetitionTools,readCompetitionPlayers,refuseRoute,verifyActor);
 
     async function applyRoute(focusRoute,initial=false) {
       pending?.abort();
@@ -2846,7 +2846,7 @@ async function start() {
       try {
         const client=await getSupabase();
         await verifyRetainedTarget(client,to);
-        if (to.pair || to.contest) await verifyNativeTarget(client,to);
+        if (to.pair || to.contest) await verifyNativeTarget(client,to,to.contest && adminContent.querySelector('[data-competition-slot=skills]'));
         await verifyActor(client,to.edition);
       } catch(error) {if(current())refuseRoute(error);}
       finally {
@@ -2876,11 +2876,17 @@ async function start() {
       if (field.value===to[key] || !allowEditorChange(field)) {
         field.value=to[key]; e.stopImmediatePropagation(); return;
       }
-      rememberSelection(key,field.value,key==='pair' ? ['nine'] : []);
+      // An outcome that has not been posted has no existing-record bookmark.
+      // Remain in the current edition's skills workspace when choosing one.
+      const unsavedContest=key==='contest' && field.selectedOptions[0]?.dataset.skillsUnrecorded==='true';
+      rememberSelection(key,unsavedContest ? null : field.value,key==='pair' ? ['nine'] : []);
     },true);
     function allowEditorChange(control) {
-      return !control.closest('[data-competition-slot]')?.querySelector('form[data-route-edited=true]')
-        || confirm('Discard the unsaved changes in this editor and open the selected item?');
+      const slot=control.closest('[data-competition-slot]');
+      if (!slot?.querySelector('form[data-route-edited=true]')) return true;
+      if (!confirm('Discard the unsaved changes in this editor and open the selected item?')) return false;
+      slot.querySelector('form[data-skills=outcome][data-route-edited=true]')?.reset();
+      return true;
     }
     adminContent.addEventListener('click',e=>{
       const to=readWeekendTarget(location.search), action=e.target.closest('[data-pair-action]')?.dataset.pairAction;

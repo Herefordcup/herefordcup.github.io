@@ -131,7 +131,7 @@ export function openWeekendTarget(root,target) {
 
 const nativeModules = {
   pairs: () => import('./pair-scramble.js?v=cup-play-1'),
-  skills: () => import('./skills-contests.js?v=cup-rules-2027-1'),
+  skills: () => import('./skills-contests.js?v=skills-result-1'),
 };
 function nativeControl(host,target) {
   if (target.pair) {
@@ -139,19 +139,38 @@ function nativeControl(host,target) {
     if (card?.dataset.pairCard !== target.pair) return null;
     return target.nine ? card.querySelector(`[data-pair-action="nine-${target.nine}"][aria-pressed=true]`) : host.querySelector('[name=match]');
   }
-  const picker = host.querySelector('[name=contest_kind]');
-  return picker?.value===target.contest && !picker.disabled && host.querySelector('form[data-skills]') ? picker : null;
+  const picker=host.querySelector('[name=contest_kind]'), rendered=host.querySelector('[data-skills-event]');
+  if (picker?.value!==target.contest || rendered?.dataset.skillsEdition!==target.edition
+    || rendered.dataset.skillsKind!==target.contest || !idPattern.test(rendered.dataset.skillsEvent)) return null;
+  if (!picker.disabled && rendered.querySelector('form[data-skills]')) return picker;
+  const refresh=host.querySelector('button[data-skills-recovery]');
+  return picker.disabled && !host.querySelector('form') && refresh?.dataset.skillsRecovery===rendered.dataset.skillsEvent ? refresh : null;
 }
-export async function verifyNativeTarget(client,target) {
+function checkedContest(data,target,expectedId) {
+  const rows=Array.isArray(data?.contests) ? data.contests.filter(c=>c?.kind===target.contest) : [], [event]=rows;
+  if (data?.tournament_id!==target.edition || data.editable!==true || rows.length!==1 || event.tournament_id!==target.edition
+    || !idPattern.test(event.id) || !Number.isSafeInteger(event.revision) || event.revision<1 || (expectedId && expectedId!==event.id)) throw unavailable();
+  return event;
+}
+// get_skills_contests raises P0001 when the caller has no tournament access. A lost connection
+// or a failed server read is not a denial and is not evidence that the earlier write failed.
+function deniedContestRequest({status,error},name) {
+  return [401,403,404].includes(status) || error?.code==='42501' || /^(28|PGRST30)/.test(error?.code || '')
+    || (name==='get_skills_contests' && error?.code==='P0001');
+}
+export async function verifyNativeTarget(client,target,host) {
   if (target.pair) {
     const {data,error} = await client.rpc('get_pair_scramble_cards',{p_tournament_id:target.edition});
     const card = Array.isArray(data) && data.find(m=>m.id===target.pair && m.tournament_id===target.edition);
     if (error || !card || card.read_only!==false || (target.nine && !card.nines.some(n=>n.nine===Number(target.nine)))) throw unavailable();
   } else {
-    const {data,error} = await client.rpc('get_skills_contests',{target_tournament_id:target.edition});
-    const event=Array.isArray(data?.contests) && data.contests.find(c=>c.kind===target.contest && c.tournament_id===target.edition);
-    if (error || data?.tournament_id!==target.edition || data.editable!==true || !event) throw unavailable();
-    return event;
+    const reply=await client.rpc('get_skills_contests',{target_tournament_id:target.edition});
+    if (reply.error) {
+      // A transport failure grants no editor. An already locked sheet can still offer its read-only retry.
+      if (!deniedContestRequest(reply,'get_skills_contests') && host && nativeControl(host,target)?.hasAttribute('data-skills-recovery')) return null;
+      throw unavailable();
+    }
+    return checkedContest(reply.data,target,host?.querySelector('[data-skills-event]')?.dataset.skillsEvent);
   }
 }
 
@@ -170,12 +189,30 @@ async function waitForPairReturn(host,signal) {
 
 // Each lazy workspace owns its lifetime. Changing one exact card may replace that editor,
 // never another workspace (in particular the Friday or Saturday planner).
-export function adminCompetitionRoutes(root, getContext, install, readPlayers, refuse) {
-  const tools = new Map();
+export function adminCompetitionRoutes(root, getContext, install, readPlayers, refuse, verifyActor) {
+  const tools=new Map(), linkedContests=new Map();
+  function pinContest(target,id) {
+    const key=`${target.edition}:${target.contest}`;
+    if (linkedContests.has(key) && linkedContests.get(key)!==id) throw unavailable();
+    linkedContests.set(key,id); // A verified bookmark cannot switch rows on a later mount in this document.
+  }
+  async function contextFor(state) {
+    const context=await getContext();
+    if (!context || state.panel.dataset.competitionAdmin!=='skills') return context;
+    return {...context,skillsBookmark:()=>{
+      const target=readWeekendTarget(location.search);
+      if (!target?.contest) return null;
+      return {...target,denied:deniedContestRequest,verify:async (data,displayedId)=>{
+        const event=checkedContest(data,target,displayedId);
+        await verifyActor(context.client,target.edition);
+        pinContest(target,event.id); return event;
+      }};
+    }};
+  }
   function generic(state) {
     const owner = state.owner = {};
     state.dispose = install(state.panel,'admin',async () => {
-      const context = await getContext();
+      const context = await contextFor(state);
       if (state.owner !== owner) throw unavailable();
       state.edition = context?.tournament?.id;
       return context;
@@ -196,20 +233,23 @@ export function adminCompetitionRoutes(root, getContext, install, readPlayers, r
     }
     if (!target?.pair && !target?.contest) return;
     const state = tools.get(route), {host} = state;
-    const context = await getContext();
+    const context = await contextFor(state);
     if (signal.aborted) return;
     if (context?.tournament?.id!==target.edition) throw unavailable();
-    let retained=state.edition===target.edition && Boolean(nativeControl(host,target));
+    const control=state.edition===target.edition && nativeControl(host,target);
+    let retained=Boolean(control);
     if (retained) {
-      const event=await verifyNativeTarget(context.client,target);
+      const event=await verifyNativeTarget(context.client,target,host);
       if (signal.aborted) return;
-      if (target.contest) {
+      if (target.contest && event) pinContest(target,event.id);
+      if (target.contest && !control.hasAttribute('data-skills-recovery')) {
         const rendered=host.querySelector('[data-skills-event]');
-        retained=Boolean(rendered && rendered.dataset.skillsEvent===event.id && rendered.dataset.skillsRevision===String(event.revision));
+        retained=rendered?.dataset.skillsEvent===event.id && rendered.dataset.skillsRevision===String(event.revision);
         if (retained && event.state==='running') {
           // Open the existing decision form, without replacing an unfinished entry or submitting anything.
           const podium=rendered.querySelector('form[data-skills="podium"]')?.closest('details');
-          if (podium) podium.open=true; else retained=false;
+          if (podium) podium.open=true;
+          else retained=Boolean(rendered.querySelector('form[data-skills="outcome"]')); // Already visible: keep the exact draft.
         }
       }
     }

@@ -35,9 +35,69 @@ test('synthetic singles cards distinguish the cap and the new back-nine opponent
   assert.deepEqual(score(0,0,true,1),[-1,9]);
 });
 
+// These are inputs to the acceptance checker, not a stand-in result from the hosted app.
+// A correct aggregate must not excuse a different golfer, side, event, or invented placing.
+test('outcome readback binds the entered winner and amount to both native ledgers', async () => {
+  const { verifyOutcomeLedger } = await import('../e2e/helpers/rules2027-ledger.mjs');
+  assert.equal(typeof verifyOutcomeLedger,'function','the canonical journey needs an independent native outcome checker');
+  const trip='fixture-trip', id='drive', winner={id:'w',name:'Fixture White',side:'silver',points:2.5};
+  const expected=[{kind:'long_drive',id,revision:2,state:'confirmed',places:[winner]}];
+  const place={source_id:'place-one',event_id:id,tournament_id:trip,place:1,player_id:'w',display_name:'Fixture White',side:'silver'};
+  const nativeEvent={id,tournament_id:trip,kind:'long_drive',state:'confirmed',revision:2,counts_for_cup:true};
+  const event={...nativeEvent,entries:[],podium:[{...place,points:2.5}]};
+  const totals={blue:0,white:2.5,event_count:1,pending_count:0};
+
+  const snapshot={sheet:{tournament_id:trip,editable:false,outcome_entry:true,contests:[event]}, contests:[nativeEvent], entries:[],
+    places:[{...place,half_points:5}], awards:[{tournament_id:trip,source_id:'place-one',event_name:'Long Drive',
+      result_label:'1st · Fixture White · White',blue_points:0,white_points:2.5}], totals};
+  const check=state=>verifyOutcomeLedger(state,trip,expected,totals);
+  assert.deepEqual(check(snapshot),[{type:'skills',id:'place-one',blue:0,white:2.5,group:'Long Drive',label:'1st · Fixture White · White'}]);
+  for(const [what,damage] of [
+    ['wrong native finisher',s=>{s.places[0].player_id='other';}],
+    ['wrong native side',s=>{s.places[0].side='cardinal';}],
+    ['fixed instead of entered points',s=>{s.places[0].half_points=2;}],
+    ['stale sheet revision',s=>{s.sheet.contests[0].revision--;}],
+    ['wrong official name',s=>{s.sheet.contests[0].podium[0].display_name='Another golfer';}],
+    ['extra zero place',s=>{s.places.push({...s.places[0],source_id:'invented',place:2,half_points:0});}],
+    ['unasked contest',s=>{s.sheet.contests.push({...event,id:'extra',kind:'cradle',podium:[]});}],
+    ['unasked native contest hidden by the sheet',s=>{s.contests.push({...nativeEvent,id:'unexpected',kind:'cradle'});}],
+    ['fabricated qualifying entry',s=>{s.entries.push({event_id:id,stage:'qualifying'});}],
+    ['wrong row source',s=>{s.awards[0].source_id='elsewhere';}],
+    ['wrong award side',s=>{s.awards[0].blue_points=2.5;s.awards[0].white_points=0;}],
+    ['wrong contest label',s=>{s.awards[0].event_name='The Cradle';}],
+    ['stale member standings',s=>{s.totals.white=1;}],
+  ]) {
+    const changed=structuredClone(snapshot);damage(changed);
+    assert.throws(()=>check(changed),/2027 acceptance:/,what);
+  }
+});
+
+// Exercise the hosted driver's form interactions without a backend: an existing
+// third-place golfer must be freed from that slot before moving them to first.
+// This native-control fixture tests the driver, not the product or its RPC.
+test('outcome driver clears an omitted place before promoting its golfer and never submits a draft', async t => {
+  const { fillOutcomePlaces }=await import('../e2e/helpers/rules2027-journey.mjs');
+  assert.equal(typeof fillOutcomePlaces,'function','the hosted form must support revising optional places');
+  const { chromium }=await import('@playwright/test');
+  const browser=await chromium.launch({channel:'chrome'});t.after(()=>browser.close());
+  const page=await browser.newPage();
+  const row=i=>`<label>Place ${i}<select name="place_${i}"><option value="">Choose player</option>${['A','B','C'].map((name,j)=>`<option value="${name}" ${i===j+1?'selected':''}>Golfer ${name}</option>`).join('')}</select></label><input type="number" step="0.5" name="points_${i}" value="1">`;
+  await page.setContent(`<form data-skills="outcome">${row(1)}<details><summary>Optional places</summary>${row(2)}${row(3)}</details><button>Save result</button></form>`);
+  await page.evaluate(()=>{
+    const form=document.querySelector('form'), picks=[...form.querySelectorAll('select')];
+    const sync=()=>picks.forEach(p=>[...p.options].forEach(o=>{o.disabled=Boolean(o.value) && picks.some(other=>other!==p && other.value===o.value);}));
+    form.onchange=sync;sync();form.onsubmit=e=>{e.preventDefault();form.dataset.submitted='yes';};
+  });
+  const form=page.locator('form[data-skills=outcome]');
+  await fillOutcomePlaces(form,[{id:'C',name:'Golfer C',points:2.5},{id:'B',name:'Golfer B',points:1}],false);
+  assert.deepEqual(await form.locator('select').evaluateAll(nodes=>nodes.map(n=>n.value)),['C','B','']);
+  assert.deepEqual(await form.locator('input').evaluateAll(nodes=>nodes.slice(0,2).map(n=>n.value)),['2.5','1']);
+  assert.equal(await form.getAttribute('data-submitted'),null);
+});
+
 // Exercise the hosted runner's native RPC argument/receipt contracts without pretending
 // PGlite is GoTrue/PostgREST. The actual JWT and browser controls run only on the hosted lane.
-test('standalone runner plays real Friday cards and decisions on the migrated synthetic database', { timeout:90000 }, async t => {
+test('standalone runner preserves Friday, qualifying podium and no-points cancellation for a different 2027 edition', { timeout:90000 }, async t => {
   const { createMixedEntryFixture } = await import('../scripts/e2e/mixed-entry-fixture.mjs');
   const runner = await import('../e2e/helpers/rules2027-ledger.mjs');
   assert.equal(typeof runner.finishFriday, 'function', 'the canonical journey must finish the published native cards');
@@ -76,8 +136,15 @@ test('standalone runner plays real Friday cards and decisions on the migrated sy
   const keys=await runner.finishFriday(ctx,id,sheet.groups);
   assert.deepEqual(keys.map(r=>[r.type,r.blue,r.white]),[['segment',1,0],['segment',0,2],['pair_scramble',0.5,0.5],['pair_scramble',0.5,0.5]]);
   await runner.noAwardLongDrive(ctx,id);
-  const places=await runner.cradleAwards(ctx,id,[1,0.5,0.5]);
+  const places=await runner.legacyCradleAwards(ctx,id,[1,0.5,0.5]);
   assert.deepEqual(places.map(r=>[r.type,r.blue,r.white]),[['skills',1,0],['skills',0,0.5],['skills',0.5,0]]);
+  const native=await runner.readOutcomeLedger(golfers[3],id);
+  assert.notEqual(native.sheet.outcome_entry,true,'a different 2027 slug keeps qualifying entry');
+  assert.deepEqual(native.entries.map(e=>e.stage),['qualifying','qualifying','qualifying']);
+  assert.deepEqual(native.places.sort((a,b)=>a.place-b.place).map(p=>[p.source_id,p.player_id,p.half_points]),
+    places.map((p,i)=>[p.id,actors[i].id,[2,1,1][i]]));
+  assert.deepEqual(native.awards.map(r=>[r.source_id,r.event_name,r.result_label,r.blue_points,r.white_points]),
+    places.map(p=>[p.id,p.group,p.label,p.blue,p.white]));
   assert.equal(new Set([...keys,...places].map(r=>r.id)).size,7);
   const singles=await runner.playSingles(ctx,id,f.tee.course_id,f.tee.id,{
     target:false,
@@ -101,20 +168,52 @@ test('standalone runner plays real Friday cards and decisions on the migrated sy
   // An equal grand total must not hide a different recipient, swapped provenance or extra zero row.
   const switched=structuredClone(snap);[switched.results[0].source_segment_id,switched.results[1].source_segment_id]=[switched.results[1].source_segment_id,switched.results[0].source_segment_id];
   assert.throws(()=>runner.verifyArchiveSources(switched,expected,[]),/archive source/);
+  const renamed=structuredClone(snap);renamed.results.find(r=>r.source_id===places[0].id).label='1st · Different golfer · Blue';
+  assert.throws(()=>runner.verifyArchiveSources(renamed,expected,[]),/archive source/);
+  const missingNine=singles[0].id;
+  assert.throws(()=>runner.verifyArchiveSources({...snap,results:snap.results.filter(r=>r.source_segment_id!==missingNine)},expected.filter(e=>e.id!==missingNine),[]),/archive source/);
   assert.throws(()=>runner.verifyArchiveSources(snap,expected,[places[0]]),/archive source/);
   await organizer.rpc('complete_tournament_archive',scope);
   assert.deepEqual(await archive(),snap);
+});
 
-
+test('the hosted member readback rejects stale Cup points, a withdrawn winner and a replacement document',async t=>{
+  const {memberOutcomeVisible}=await import('../e2e/helpers/rules2027-journey.mjs');
+  assert.equal(typeof memberOutcomeVisible,'function','the member phone must verify its displayed result and Cup total together');
+  const {chromium}=await import('@playwright/test');const browser=await chromium.launch({channel:'chrome'});t.after(()=>browser.close());
+  const page=await browser.newPage(),result={kind:'cradle',id:'cradle-fixture',revision:2,state:'confirmed',places:[{name:'Practice White',side:'silver',points:2.5}]};
+  // DOM inputs to the readback verifier, not a substitute for actually posting on the hosted or local database.
+  await page.setContent('<section id="cupView"><div id="cupStandingsScore"><strong>0</strong><strong>2.5</strong></div><details data-competition-member="skills" open><summary>Skills contests</summary><div data-competition-slot="skills"><select name="contest_kind"><option value="cradle">The Cradle</option></select><div data-skills-event="cradle-fixture" data-skills-revision="2"><section data-skills="official"><h3>Confirmed result</h3><ol><li>1st · Practice White · White · 2.5 Cup points</li></ol></section></div></div></details></section>');
+  const doc=await page.evaluateHandle(()=>document);t.after(()=>doc.dispose());
+  const check=(e,white)=>memberOutcomeVisible(page,doc,e,{blue:0,white});
+  assert.equal(await check(result,2.5),true);
+  await page.locator('#cupStandingsScore strong').last().evaluate(n=>n.textContent='0');assert.equal(await check(result,2.5),false,'winner updated but Cup still 0–0');
+  const withdrawn={...result,revision:3,state:'running',places:[]};await page.locator('[data-skills-event]').evaluate(n=>n.dataset.skillsRevision='3');
+  assert.equal(await check(withdrawn,0),false,'Cup points withdrawn but prior winner still confirmed');
+  await page.locator('[data-skills=official]').evaluate(n=>n.remove());assert.equal(await check(withdrawn,0),true);
+  await page.locator('[data-skills-event]').evaluate(n=>n.dataset.skillsEvent='different-record');assert.equal(await check(withdrawn,0),false,'an unrelated event is not a readback');
+  // Rebuild an identical page after actual navigation; only the original document counts.
+  await page.locator('[data-skills-event]').evaluate(n=>n.dataset.skillsEvent='cradle-fixture');const html=await page.content();
+  await page.goto('data:text/html,'+encodeURIComponent(html));assert.equal(await check(withdrawn,0),false);
 });
 
 test('canonical release drives the supported scorecard, exact-row organizer edit and completion controls with private readbacks', async () => {
   const code=await read('e2e/helpers/rules2027-journey.mjs');
-  for(const token of ['#matchSelect','#teeSelect','#saveRound','button[data-edit-hole][data-entry-id=','#holeEditSave','confirm_skills_podium',
-    'publishFromEditor(', 'playSingles(', 'noAwardLongDrive(', 'cradleAwards(', 'COMPLETE 2027 HEREFORD CUP','#legacy-tab-2027','verifyPublicSkillsAwards(']) {
+  for(const token of ['#matchSelect','#teeSelect','#saveRound','button[data-edit-hole][data-entry-id=','#holeEditSave',
+    'publishFromEditor(', 'playSingles(', 'noAwardLongDrive(ctx,control)', 'legacyCradleAwards(ctx,control', 'COMPLETE 2027 HEREFORD CUP','#legacy-tab-2027','verifyPublicSkillsAwards(']) {
     assert.ok(code.includes(token),`missing canonical traversal: ${token}`);
   }
   assert.doesNotMatch(code,/E2E_SERVICE_ROLE_KEY|\.storageState\(|\.attach\(|console\.log\(|\.to(?:HaveText|ContainText|HaveValue|BeVisible)\(/);
+  const play=code.slice(code.indexOf('export async function play2027Rules'));
+  assert.ok(play.indexOf('await playSkillsOutcomes(')>0 && play.indexOf('await playSkillsOutcomes(')<play.indexOf('await publishFromEditor('),
+    'the canonical skills saves must work before the first scheduled match or Friday sheet');
+  assert.match(code,/submitAndRead\(page,'record_skills_outcome',\(\)=>button\(form,'Save result'\)\.click\(\)\)/);
+  assert.match(code,/submitAndRead\(page,'reopen_skills_contest',/);
+  assert.match(code,/adminTool\(page,'skills',edition,\{contest:'cradle'\}\)/,'correct the existing Cradle from its exact organizer bookmark');
+  assert.match(code,/interruptedLinkedSave\(page,edition,kind,post\)/,'exercise a committed result followed by a failed independent read and a read-only recovery');
+  assert.match(code,/memberOutcomeVisible\(member,original,event,totals\)/,'compare the results and standings in the original member document');
+  assert.doesNotMatch(code,/\.rpc\('(?:start_skills_contest|save_skills_entry|record_skills_outcome|confirm_skills_podium)'/,
+    'the canonical form, not a setup call, must create and award the result');
 });
 
 test('dedicated rules traversal uses the existing fresh matrix, reviewed browser, unconditional stop and exact volume check', async () => {
