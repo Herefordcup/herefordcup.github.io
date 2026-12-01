@@ -5,6 +5,7 @@ import { observeFridayPublication } from './helpers/friday-publication-receipt.m
 import { playCompetitionWeekend } from './helpers/competition-journey.mjs';
 import { playFridayHandoff } from './helpers/friday-handoff.mjs';
 import { play2027Rules } from './helpers/rules2027-journey.mjs';
+import { playCupMatchups } from './helpers/cup-matchups-journey.mjs';
 
 // Poll booleans. A normal failed locator matcher can attach the whole signed-in DOM.
 const until = (message, predicate, timeout = 10_000) => expect.poll(predicate, { message, timeout }).toBe(true);
@@ -46,24 +47,30 @@ const test = base.extend({
     let delivery;
     try {
       // Independent, concurrently authenticated sessions; never share cookies or seed a JWT.
-      const actors={organizer:f.organizer,blue:f.captains.blue,white:f.captains.white,member:f.member};
-      if(f.archiveLane) {actors.partner=f.players[3];actors.public=null;}
-      for (const [label, actor] of Object.entries(actors)) {
+      const actors={organizer:f.organizer,blue:f.captains.blue,white:f.captains.white};
+      if (!f.matchupsLane) actors.member=f.member;
+      if (f.archiveLane && !f.matchupsLane) actors.partner=f.players[3];
+      if (f.archiveLane) actors.public=null;
+      async function openActor(label, actor) {
         const context = await browser.newContext({baseURL,serviceWorkers:'block',viewport:['white','member'].includes(label)?{width:390,height:844}:{width:1280,height:800}});
         contexts.push(context);
         await context.route('**/*', route => allowCompetitionBrowserRequest(route.request(), baseURL, apiOrigin) ? route.continue() : route.abort());
         const page = await context.newPage();
         page.on('pageerror', () => { ++pageErrors; });
         page.on('response', r => { if (new URL(r.url()).origin === apiOrigin && r.status() >= 400) ++localApiErrors; });
-        if(!actor){pages[label]=page;continue;} // A fresh anonymous browser for public scoreboard and archive.
-        await signIn(page, actor, apiOrigin);
+        if (!actor) return page; // Fresh anonymous browser for public scoreboard and archive.
+        try { await signIn(page, actor, apiOrigin); }
+        catch (error) { if (!f.matchupsLane) throw error; throw new Error('Cup Play acceptance: isolated portal sign-in failed.'); }
         if (actor !== f.organizer) {
           await until('ordinary player has no Admin link', () => page.locator('#adminLink').isHidden());
           await until('member dashboard selected the owned edition', async () => (await page.locator('#homeSeason').textContent()) === f.tournament.name);
-          await until('player starts unassigned', async () => (await page.locator('#homeTeam').textContent()) === 'Unassigned');
+          const team = f.matchupsLane ? (label === 'white' ? 'White' : 'Blue') : 'Unassigned';
+          await until('player starts on the fixture team', async () => (await page.locator('#homeTeam').textContent()) === team);
         }
-        pages[label] = page;
+        return page;
       }
+      for (const [label, actor] of Object.entries(actors)) pages[label] = await openActor(label, actor);
+      if (f.matchupsLane) pages.openPartnerForReadback = () => openActor('reader', f.players[2]);
       if (f.weekendLane) delivery=observeFridayPublication(pages.organizer,{apiOrigin,webOrigin:baseURL,edition:f.tournament.id});
       await use(pages);
       if (delivery) await delivery.verify();
@@ -132,8 +139,12 @@ async function openDisclosure(view, tool) {
   await until(`opened member disclosure: ${tool}`, () => details.evaluate(el => el.open));
 }
 
-test('organizer and ordinary players reach draft, pairs and skills through the portal', { tag: '@competition' }, async ({ competition, portals }) => {
+const journeyTitle = process.env.E2E_COMPETITION_JOURNEY === 'matchups'
+  ? 'organizer selects the match tee; one player per side records both partners’ Best Ball strokes through Play'
+  : 'organizer and ordinary players reach draft, pairs and skills through the portal';
+test(journeyTitle, { tag: '@competition' }, async ({ competition, portals }) => {
   test.setTimeout(competition.archiveLane?320_000:120_000);
+  if (competition.matchupsLane) return playCupMatchups(competition, portals);
   if (competition.rulesLane) return play2027Rules(competition, portals);
   if (competition.weekendLane) return playFridayHandoff(competition,portals);
   await openAdminDestinations(portals.organizer);

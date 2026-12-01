@@ -18,6 +18,7 @@ export async function mount(container, ctx) {
   const visible = () => current() && (ctx.isVisible?.() ?? true);
   const chosen = () => cards.find(m => m.id===selected);
   const adminHost = ctx.mode==='admin', tournamentId=ctx.tournament.id;
+  const fixed = !adminHost && ctx.memberCard; // A member's explicit tournament matchup, never the full pairs browser.
   let access='unverified';
   const canWrite = () => access==='organizer' && cards.every(m=>m.read_only===false);
   const canReadHistory = () => access==='organizer' || access==='closed';
@@ -28,7 +29,7 @@ export async function mount(container, ctx) {
   const hasDraft=()=>setup!==false || main.querySelector('[data-pair-edit]') || Boolean(main.querySelector('[data-pair-entry] input')?.value);
   function clearTarget() {for(const k of ['flowPair','flowEdition','flowNine']) delete container.dataset[k];}
   function takeTarget() {
-    const {flowEdition,flowPair,flowNine}=container.dataset;clearTarget();
+    const {flowEdition,flowPair,flowNine}=fixed ? {flowEdition:fixed.edition,flowPair:fixed.cardId} : container.dataset;clearTarget();
     const m=cards.find(c=>c.id===flowPair && c.tournament_id===tournamentId);
     const availableNine = flowNine===undefined || (['1','2'].includes(flowNine) && m?.nines?.some(n=>n.nine===Number(flowNine)));
     if (flowEdition!==tournamentId || !m || !availableNine || (adminHost ? access!=='organizer' || m.read_only!==false
@@ -88,7 +89,10 @@ export async function mount(container, ctx) {
     if (!current()) return;
     const historyId=main.querySelector('[data-pair-history][open]')?.dataset.pairHistory;
     const m=chosen(); controls.replaceChildren(); main.replaceChildren();
-    const refresh=button('Refresh cards','refresh',()=>load({force:true}));
+    const refresh=button(fixed ? 'Refresh scorecard' : 'Refresh cards','refresh',()=>{
+      if (fixed && hasDraft() && !mustRefresh) {say('Save or clear the score before refreshing.');return;}
+      void load({force:true});
+    });
     controls.append(refresh); refresh.disabled=busy;
     if (canWrite() && setup!==false) {
       main.append(planForm(ctx,setup || null,args => mutate('save_pair_scramble_match',args,
@@ -97,17 +101,22 @@ export async function mount(container, ctx) {
       return;
     }
     if (canWrite() && loaded) controls.append(button('New match','new',()=>openSetup(null)));
-    if (!cards.length) { main.append(el('p',loaded ? 'No paired matches have been configured for this tournament.' : 'Loading paired matches…')); return; }
-    const picker=select('match',requireChoice ? 'Choose a match' : '');
-    cards.forEach(c=>picker.add(new Option(`${c.name} · ${pairNames(c,'cardinal')} vs ${pairNames(c,'silver')}`,c.id)));
-    picker.value=selected;
-    picker.addEventListener('change',()=>{clearTarget();requireChoice=false;selected=picker.value;nine=null;draw();}); controls.append(field('Match card',picker));
+    if (!cards.length) { main.append(el('p',fixed ? (loaded ? 'This paired matchup is no longer available.' : 'Checking your matchup…') : loaded ? 'No paired matches have been configured for this tournament.' : 'Loading paired matches…')); return; }
+    if (!fixed) {
+      const picker=select('match',requireChoice ? 'Choose a match' : '');
+      cards.forEach(c=>picker.add(new Option(`${c.name} · ${pairNames(c,'cardinal')} vs ${pairNames(c,'silver')}`,c.id)));
+      picker.value=selected;
+      picker.addEventListener('change',()=>{clearTarget();requireChoice=false;selected=picker.value;nine=null;draw();}); controls.append(field('Match card',picker));
+    }
     if (!m) return;
     const card=el('section',null,{'data-pair-card':m.id});
     card.append(el('h3',m.name),el('p',`${m.course_name} · ${m.tee_name} tees`),
       el('p',`Blue: ${pairNames(m,'cardinal')} · White: ${pairNames(m,'silver')}`));
     if (canWrite() && !m.started_at) card.append(button('Edit setup','edit-plan',()=>openSetup(m)));
-    renderPlay(card,m,{ctx,nine,setNine:value=>{nine=value;draw();},say,
+    renderPlay(card,m,{ctx,nine,setNine:value=>{
+      if (fixed && (busy || (hasDraft() && !window.confirm('Switch nines? Your unsaved gross score will be lost.')))) return;
+      nine=value;draw();
+    },say,
       editScore:canWrite() ? (score,trigger)=>openEditor(()=>editGross(card,score,trigger,mustRefresh || uncertainScores.has(score.id),(gross,reason)=>
         mutate('correct_pair_scramble_gross',{
           p_tournament_id:tournamentId,p_match_id:m.id,p_score_id:score.id,p_expected_revision:score.revision,
@@ -139,8 +148,12 @@ export async function mount(container, ctx) {
       if (error) throw error;
       if (!Array.isArray(data) || data.some(m=>m?.tournament_id!==tournamentId)) throw new Error('Invalid card response');
       if (targeted && hasDraft()) { clearTarget();say('Resolve your unsaved entry before switching scorecards.');return false; }
-      const changed=JSON.stringify(data)!==JSON.stringify(cards); cards=data; loaded=true;
-      const routed=hasTarget();const routeNotice=routed ? takeTarget() : '';
+      if (fixed && !busy && !mustRefresh && hasDraft()) return false;
+      const rows=fixed ? data.filter(c=>c.id===fixed.cardId && c.course_id===fixed.courseId && c.tee_id===fixed.teeId
+        && c.plan_version===fixed.planVersion && c.read_only===false && c.my_side && c.roster.some(p=>p.user_id===ctx.userId && p.side===c.my_side)
+        && (selected===c.id || c.nines.some(n=>!n.settled))) : data;
+      const changed=JSON.stringify(rows)!==JSON.stringify(cards); cards=rows; loaded=true;
+      const routed=hasTarget() || Boolean(fixed && !chosen());const routeNotice=routed ? takeTarget() : '';
       if (!chosen() && !requireChoice) selected=(cards.find(c=>c.my_side && c.nines.some(n=>!n.settled)) ?? cards[0])?.id ?? '';
       if (routed || force || roleChanged || (changed && setup===false)) { if (force || !canWrite()) setup=false; draw(); }
       if (!automatic) { mustRefresh=false; uncertainScores.clear(); }
@@ -196,6 +209,7 @@ export async function mount(container, ctx) {
   container.addEventListener('hereford:pair-target',openRequestedCard);
   const dispose=()=>{ ++epoch; clearInterval(timer); observer.disconnect(); document.removeEventListener('visibilitychange',syncDisplay); window.removeEventListener('focus',tick); container.removeEventListener('hereford:pair-target',openRequestedCard); cards=[];setup=false;root.remove(); };
   ctx.signal?.addEventListener('abort',dispose,{once:true});
+  if (fixed) ctx.onCardState({ hasDraft:()=>Boolean(hasDraft() || mustRefresh), isBusy:()=>busy, refresh:()=>load({automatic:true}) });
   draw(); await load({force:true});
   if (current()) { timer=setInterval(tick,30_000); window.addEventListener('focus',tick,{signal:ctx.signal}); }
   return dispose;

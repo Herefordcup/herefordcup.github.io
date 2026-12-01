@@ -112,6 +112,7 @@ jobs:
         journey: [competition, weekend]
         include:
           - journey: rules2027
+          - journey: matchups
     timeout-minutes: 18
     steps:
       - name: Check out the tested competition commit

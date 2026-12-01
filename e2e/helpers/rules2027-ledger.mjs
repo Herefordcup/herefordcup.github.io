@@ -137,7 +137,9 @@ export function verifyArchiveSources({edition,results}, expected, controlKeys) {
 
 export async function playSingles({organizer,golfers,players,adminId}, edition, course, tee, {target,score,correct}) {
   const plan=singlesPlan(edition,course,players);
-  const match=await organizer.rpc('save_match_plan_with_entry_modes',plan);
+  const match=target
+    ? await organizer.rpc('save_cup_side_match_plan',{...plan,p_tee_id:tee})
+    : await organizer.rpc('save_match_plan_with_entry_modes',plan);
   const matchState=async()=>{
     const rows=await organizer.rows('matches','id,status',{id:match,tournament_id:edition});
     fact(rows.length===1,'ordinary planner returned this edition’s match');return rows[0].status;

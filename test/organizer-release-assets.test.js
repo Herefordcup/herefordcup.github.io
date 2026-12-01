@@ -7,7 +7,7 @@ const text = path => readFile(new URL(path, root), 'utf8');
 
 test('each entrypoint is versioned while unchanged scoring imports retain their release key', async () => {
   const key = 'compact-scorecard-1';
-  const entryKey = 'cup-rules-2027-1';
+  const entryKey = 'cup-play-1';
   for (const [page, entry] of [['index', 'app'], ['portal', 'portal'], ['admin', 'admin'], ['past-trips', 'past-trips']]) {
     const [html, js] = await Promise.all([text(`${page}.html`), text(`src/${entry}.js`)]);
     const featurePage = ['portal','admin'].includes(page);
@@ -23,6 +23,7 @@ test('each entrypoint is versioned while unchanged scoring imports retain their 
   const admin = await text('src/admin.js');
   assert.ok(admin.includes("from './admin-helpers.js?v=competition-2027-1'"));
   for (const name of ['team-correction-editor', 'texas-scramble-planner', 'match-results']) {
-    assert.ok(admin.includes(`from './${name}.js?v=${name === 'match-results' ? entryKey : key}'`), `Admin loads this release's ${name}`);
+    const version = name === 'texas-scramble-planner' ? entryKey : name === 'match-results' ? 'cup-rules-2027-1' : key;
+    assert.ok(admin.includes(`from './${name}.js?v=${version}'`), `Admin loads this release's ${name}`);
   }
 });

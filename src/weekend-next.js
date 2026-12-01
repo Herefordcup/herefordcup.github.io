@@ -1,4 +1,4 @@
-import { nextAssignedCard, readWeekendCards, readWeekendSheet } from './weekend-next-cards.js?v=cup-rules-2027-1';
+import { nextAssignedCard, readWeekendCards, readWeekendSheet } from './weekend-next-cards.js?v=cup-play-1';
 import { isEditionOrganizer } from './admin-helpers.js?v=competition-2027-1';
 
 // Reads describe a destination. They never start a draft, claim a slot or enter a score.
@@ -39,7 +39,7 @@ export async function readWeekendNext(client, scope, now = Date.now(), current =
   const fallback = scope.hasItinerary ? { route: 'itinerary', label: 'View itinerary' } : { route: 'cup', label: 'View match center' };
   const cards = playing ? await readWeekendCards(client, edition, userId, finished) : { sheet: await readWeekendSheet(client, edition) };
   if (!current()) return null;
-  const next = playing && nextAssignedCard(cards, { edition, userId, people: new Map(draft.roster.map(p => [p.id, p])) }, now);
+  const next = playing && nextAssignedCard(cards, { edition, userId, pointsOnly:scope.pointsOnly, people: new Map(draft.roster.map(p => [p.id, p])) }, now);
   // A posted hole or today's due tee is actionable now; a distant booking is not a reason to miss draft day.
   if (draftAction && !next?.underway && !next?.due) return draftAction;
   if (next) return next;

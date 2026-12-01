@@ -1,5 +1,5 @@
 import { courseHandicapForTee, scoreIndividualHoleForSegment } from './golf.js?v=cup-rules-2027-1';
-import { matchPoints } from './scoring.js';
+import { formatMatchStatus, matchPoints } from './scoring.js';
 import { allowedCupTee, hasTexasRating, isCupFriday, isCup2027 as uses2027TeeRules } from './cup-2027-rules.js?v=cup-rules-2027-1';
 import { assignedRoundScoringMode, formatSegmentLabel, individualEntryBlockReason, segmentHoleCount } from './formats.js?v=cup-rules-2027-1';
 import { summarizeLeagueStats, summarizePlayerStats } from './stats.js';
@@ -7,9 +7,11 @@ import { matchStrokeRule, playerMatchStrokes } from './match-results.js?v=cup-ru
 import { assertRoundAssignment, holeNumbersForRound, mergePersistedScores, unsavedScoreRows } from './round-entry.js?v=round-holes-1';
 import { commentaryForMatch, formatHomeDate, formatHomeDateRange, formatMatchupPlayers, orderHomeMatches } from './home.js?v=itinerary-1';
 import { renderMemberItinerary } from './member-itinerary.js?v=portal-itinerary-days-1';
-import { installWeekendNext } from './weekend-next.js?v=cup-rules-2027-1';
-import { readWeekendMatch } from './weekend-next-cards.js?v=cup-rules-2027-1';
-import { installCompetitionTools, readCompetitionSummary } from './competition-hub.js?v=cup-rules-2027-1';
+import { installWeekendNext } from './weekend-next.js?v=cup-play-1';
+import { installCupMatchups } from './cup-matchups.js?v=cup-play-1';
+import { initialCupResults, nativeCupPoints, readCupResults } from './cup-standings.js?v=cup-play-1';
+import { readWeekendMatch } from './weekend-next-cards.js?v=cup-play-1';
+import { installCompetitionTools, readCompetitionSummary } from './competition-hub.js?v=cup-play-1';
 import { avatarInitials, normalizeProfileInput, playerDisplayName, profileAvatarUrl, validateProfilePhoto } from './profile.js?v=player-name-1';
 import { onFileHandicap } from './profile-handicap.js?v=weekend-flow-1';
 import {
@@ -48,7 +50,7 @@ import {
   uploadProfilePhoto,
   validateAuthInput,
   waitForPasswordRecovery,
-} from './supabase.js?v=cup-rules-2027-1';
+} from './supabase.js?v=cup-play-1';
 
 const authView = document.querySelector('#authView');
 const accessPendingView = document.querySelector('#accessPendingView');
@@ -97,6 +99,7 @@ const notificationPreferencesMessage = document.querySelector('#notificationPref
 
 let session;
 let playerData;
+let cupPlay;
 let selectedTee;
 let existingRound;
 let scoreIndexEdited = false;
@@ -118,14 +121,15 @@ const weekendNext = installWeekendNext(document.querySelector('#weekendNext'), {
     const member = edition && currentTournament(playerData.tournament.status) && playerData.memberships.find(m => m.status === 'active' && m.tournaments?.id === edition);
     const globalOrganizer = playerData.profile.role === 'admin';
     return { snapshot: playerData, edition, userId, member: Boolean(member), organizer: globalOrganizer || member?.role === 'admin',
-      globalOrganizer, hasItinerary: playerData.events.some(e => e.starts_at) };
+      globalOrganizer, pointsOnly:Boolean(member && uses2027TeeRules(playerData.tournament)), hasItinerary: playerData.events.some(e => e.starts_at) };
   },
   async open(next, current) {
     const organizerTool = next.route === 'setup' ? 'draft' : next.route === 'friday' ? 'friday' : null;
-    if (pendingScoreWrites && (organizerTool || next.route === 'match')) return 'Let your current scorecard finish saving, then open the next step.';
+    const cupTarget = cupPlay && (next.route === 'match' || next.route === 'pairs');
+    if ((pendingScoreWrites || cupPlay?.isBusy()) && (organizerTool || next.route === 'match' || cupTarget)) return 'Let your current scorecard finish saving, then open the next step.';
     if (organizerTool) {
       const task = organizerTool === 'draft' ? 'draft setup' : 'Friday pairings';
-      if ((!portalTouched && !hasHoleDrafts()) || window.confirm(`Leave the portal for ${task}? Unsaved portal entries will be lost.`)) {
+      if ((!portalTouched && !hasHoleDrafts() && !cupPlay?.hasDraft()) || window.confirm(`Leave the portal for ${task}? Unsaved portal entries will be lost.`)) {
         window.location.assign(`admin.html?tool=${organizerTool}&edition=${encodeURIComponent(next.edition)}`);
       }
       return;
@@ -136,6 +140,7 @@ const weekendNext = installWeekendNext(document.querySelector('#weekendNext'), {
       return;
     }
     if (next.route === 'cup') { showMemberView('cup'); dashboardView.querySelector('[data-competition-member="draft"] summary').focus(); return; }
+    if (cupTarget) { showMemberView('score', false, next); return; }
     if (next.route === 'match') return openWeekendMatch(next, current);
     if (next.route === 'draft' || next.route === 'pairs') {
       const pairs = next.route === 'pairs';
@@ -157,9 +162,13 @@ const weekendNext = installWeekendNext(document.querySelector('#weekendNext'), {
 let portalTouched = false;
 let pendingScoreWrites = 0;
 function trackScoreSave(action) {
-  return async () => {
+  return async event => {
+    const trigger = event.currentTarget, matchId = matchSelect.value;
+    if (cupPlay && (pendingScoreWrites || !trigger.isConnected || !trigger.checkVisibility() || !cupPlay.isOpenNative(matchId))) return;
     ++pendingScoreWrites;
-    try { await action(); } finally { --pendingScoreWrites; }
+    try {
+      if (!cupPlay || (await cupPlay.verifyNative(matchId) && trigger.isConnected && trigger.checkVisibility())) await action();
+    } finally { --pendingScoreWrites; }
   };
 }
 dashboardView.addEventListener('input', () => { portalTouched = true; });
@@ -198,7 +207,7 @@ let renderedBinding;
 function cardBinding(userId, match, segments, squad, round) {
   const lineup = rows => (rows ?? []).map(p => [p.user_id, p.side ?? p.team]).sort();
   const shared = squad?.texas_scramble_sessions;
-  return JSON.stringify([userId, match.tournament_id, match.id, match.course_id, match.format, match.scoring_mode, lineup(match.match_players),
+  return JSON.stringify([userId, match.tournament_id, match.id, match.course_id, match.cup_tee_id, match.format, match.scoring_mode, lineup(match.match_players),
     round && [round.id, round.user_id, round.course_id, round.tee_id, round.course_handicap],
     squad && [squad.id, squad.side, squad.session_id, shared.id, shared.course_id, shared.tee_id, shared.start_hole, shared.end_hole,
       shared.required_tee_shots, lineup(squad.texas_scramble_squad_players)],
@@ -209,6 +218,20 @@ function rememberCardBinding() {
   const match = playerData?.matches.find(m => m.id === matchSelect.value) ?? selectedMatch();
   renderedBinding = match && cardBinding(session.user.id, match, selectedMatchSegments(), selectedScrambleSquad(), existingRound);
 }
+const requestedCupRecaps = new Set();
+async function cupSideCompleted(match, completion) {
+  const snapshot = playerData, edition = snapshot?.tournament?.id, userId = session?.user?.id;
+  if (match.tournament_id !== edition || !match.cup_tee_id || completion?.finalized !== true || completion.already_final !== false
+      || completion.commentary_eligible !== true || requestedCupRecaps.has(match.id)) return;
+  requestedCupRecaps.add(match.id); // The score RPC already settled this match. Do not finalize or request its recap twice.
+  const recap = await generateMatchCommentary(match.id);
+  if (!recap?.id || recap.match_id !== match.id) throw new Error('No matching recap returned.');
+  if ((await getCurrentSession())?.user?.id !== userId || playerData !== snapshot || !cupScope() || playerData.tournament?.id !== edition || session?.user?.id !== userId) return;
+  playerData.commentaries = playerData.commentaries.filter(item => item.id !== recap.id);
+  if (recap.status === 'approved') playerData.commentaries.unshift(recap);
+  renderRecentResults();
+}
+
 async function openWeekendMatch(target, current) {
   const { cardId } = target, userId = session.user.id;
   const fresh = await readWeekendMatch(await getSupabase(), target, userId);
@@ -219,7 +242,14 @@ async function openWeekendMatch(target, current) {
   const dirty = hasHoleDrafts() || cardSetup() !== originalSetup;
   const keepDraft = same && dirty && renderedBinding === cardBinding(userId, fresh.assignment.matches, fresh.segments, fresh.squad, fresh.rounds[0]);
   if (dirty && !keepDraft && !window.confirm(`Open the current ${fresh.assignment.matches.name} scorecard? Unsaved entries on your open card will be lost.`)) return;
+  applyWeekendMatch(fresh, keepDraft);
+  dashboardView.querySelector('[data-competition-member="pairs"]').open = false;
+  showMemberView('score'); assignmentSummary.tabIndex = -1; assignmentSummary.focus();
+}
+
+function applyWeekendMatch(fresh, keepDraft) {
   // Even a stable submission ID can now contain a corrected score or driver.
+  const cardId = fresh.assignment.matches.id;
   const belongs = row => row.match_id === cardId;
   const segmentIds = new Set([...playerData.segments.filter(belongs), ...fresh.segments].map(s => s.id));
   playerData.assignments = [...playerData.assignments.filter(r => r.matches?.id !== cardId), fresh.assignment];
@@ -237,8 +267,6 @@ async function openWeekendMatch(target, current) {
     matchSelect.value = cardId;
     matchSelect.dispatchEvent(new Event('change'));
   }
-  dashboardView.querySelector('[data-competition-member="pairs"]').open = false;
-  showMemberView('score'); assignmentSummary.tabIndex = -1; assignmentSummary.focus();
 }
 
 function showAuthMessage(message, isError = false) {
@@ -275,6 +303,7 @@ function setAuthMode(mode) {
 }
 
 function setSyncStatus(message, busy = false) {
+  if (message === 'Synced' && standingsSync) { message = standingsSync; busy = true; }
   const element = document.querySelector('#syncStatus');
   element.lastChild.textContent = ` ${message}`;
   element.querySelector('i').style.background = busy ? '#d99a2b' : '#46b96a';
@@ -299,7 +328,7 @@ function formatName(value = '') {
     .replace('shamble', 'Shamble').replace('chapman', 'Chapman');
 }
 
-function showMemberView(viewName, revisit = false) {
+function showMemberView(viewName, revisit = false, cupTarget = null) {
   if (viewName !== 'score' && !document.querySelector('#scoreView').hidden) cardVersion++;
   document.querySelectorAll('.member-view').forEach(view => {
     view.hidden = view.dataset.view !== viewName;
@@ -309,7 +338,13 @@ function showMemberView(viewName, revisit = false) {
     button.classList.toggle('is-active', active);
     button.setAttribute('aria-current', active ? 'page' : 'false');
   });
-  if (viewName === 'home' && playerData?.tournament) void refreshCompetitionPoints();
+  if (viewName === 'score') void cupPlay?.visit(cupTarget);
+  else cupPlay?.suspend();
+  if (viewName === 'home' || (cupPlay && viewName === 'cup')) {
+    // The initial Home already loaded its native rows. A return visit can see
+    // settlement by another phone without fetching anybody's scorecard.
+    void refreshCompetitionPoints({ native:cupPlay && (revisit || viewName === 'cup') });
+  }
   if (viewName === 'home') weekendNext.visit(); else weekendNext.suspend();
   if (revisit) void refreshVisibleTeams();
 }
@@ -437,12 +472,18 @@ function renderLiveMatch(next) {
   }
 }
 
+function sideVerdict(match, segment) {
+  if (!cupPlay || resultStatus(match.id,'') || segment.format === 'scramble' || !(segment.point_value > 0) || segment.status !== 'final' || !segment.holes_played) return '';
+  return formatMatchStatus({ differential:segment.differential, holesPlayed:segment.holes_played },
+    segmentHoleCount({startHole:segment.start_hole, endHole:segment.end_hole}));
+}
+
 function renderRecentResults(currentTexas = []) {
   const container = document.querySelector('#recentResults');
   container.replaceChildren();
   const squads = new Map(playerData.scrambleSquads.map(s => [s.match_id, s]));
   const scoring = new Map(currentTexas.map(c => [c.cardId, c.underway]));
-  const matches = orderHomeMatches(playerData.matches.map(match => {
+  const matches = orderHomeMatches(standingsMatches().map(match => {
     const squad = squads.get(match.id), players = match.match_players || [], side = players[0]?.team;
     // Other members can see a one-side scramble lineup, not necessarily its private shared scores.
     const oneSide = match.format === 'scramble' && ['cardinal','silver'].includes(side) && players.every(p => p.team === side);
@@ -461,7 +502,7 @@ function renderRecentResults(currentTexas = []) {
     const row = element('article', 'home-result-item');
     const meta = element('div', 'result-meta');
     const status = match.status === 'live' ? 'LIVE' : match.status === 'final' ? 'FINAL' : match.teeTimeOnly ? 'TEE TIME' : 'UP NEXT';
-    meta.append(element('strong', match.status === 'live' ? 'is-live' : '', status));
+    meta.append(element('strong', match.status === 'live' ? 'is-live' : '', resultStatus(match.id,status)));
     const time = element('time', '', formatHomeDate(match.starts_at, { weekday: 'short' }).toUpperCase());
     if (match.starts_at) time.dateTime = match.starts_at;
     meta.append(time);
@@ -470,6 +511,10 @@ function renderRecentResults(currentTexas = []) {
     const matchup = match.partners ?? formatMatchupPlayers(match.match_players);
     const context = [matchup, match.courses?.name, formatName(match.format)].filter(Boolean).join(' · ');
     details.append(element('span', '', context || 'Pairing details pending'));
+    if (cupPlay) for (const nine of match.match_segments) {
+      const verdict = sideVerdict(match,nine);
+      if (verdict) details.append(element('span', '', `Holes ${nine.start_hole}–${nine.end_hole}: ${verdict}`));
+    }
     const commentary = commentaryForMatch(playerData.commentaries, match.id);
     if (commentary) {
       const commentaryBlock = element('div', 'result-commentary');
@@ -490,36 +535,111 @@ function renderRecentResults(currentTexas = []) {
 let regularCupPoints = { cardinal: 0, silver: 0 };
 let extraCupPoints;
 let pointsRequest = 0;
-
-function displayCompetitionPoints(note = '') {
-  const score = document.querySelector('#cupScorePreview');
-  const [blue, white] = score.querySelectorAll('strong');
-  const ready = extraCupPoints?.id === playerData?.tournament?.id && extraCupPoints != null;
-  blue.textContent = ready ? regularCupPoints.cardinal + extraCupPoints.blue : '—';
-  white.textContent = ready ? regularCupPoints.silver + extraCupPoints.white : '—';
-  document.querySelector('#cupPointsStatus').textContent = note;
+let standingsSync = '', standingsNote = '';
+let cupBoard;
+function standingsBoard() {
+  const scope = cupPlay && cupScope();
+  if (!scope) return null;
+  if (cupBoard?.snapshot !== playerData || cupBoard.edition !== scope.edition || cupBoard.userId !== scope.userId) {
+    const matches = playerData.matches.filter(m => m.tournament_id === scope.edition);
+    cupBoard = { snapshot:playerData, edition:scope.edition, userId:scope.userId,
+      rows:initialCupResults(matches,playerData.segments), pending:new Map(), unavailable:new Set() };
+  }
+  return cupBoard;
+}
+function standingsMatches() {
+  if (cupPlay) return [...(standingsBoard()?.rows.values() ?? [])];
+  return playerData.matches.map(m => ({ ...m, match_segments:playerData.segments.filter(s => s.match_id === m.id) }));
+}
+function resultStatus(id, known) {
+  const board = standingsBoard();
+  if (board?.unavailable.has(id)) return 'RESULT UNAVAILABLE';
+  return board?.pending.has(id) ? 'CHECKING RESULT' : known;
 }
 
-async function refreshCompetitionPoints() {
-  const id = playerData?.tournament?.id;
+function standingsUnavailable() {
+  extraCupPoints = null;
+  standingsNote = cupPlay ? 'Cup standings unavailable. Reopen Home or Cup to retry.' : 'Cup totals unavailable. Reopen Home to retry.';
+  standingsSync = cupPlay ? 'Standings unavailable' : '';
+}
+
+function nativeNineSettled(match) {
+  if (cupPlay) void refreshCompetitionPoints({ settled:{ ...match, match_segments:playerData.segments.filter(s => s.match_id === match.id) } });
+}
+
+function displayCompetitionPoints() {
+  const ready = !standingsNote && extraCupPoints && extraCupPoints.id === playerData?.tournament?.id && extraCupPoints.userId === session?.user?.id;
+  const blue = ready ? regularCupPoints.cardinal + extraCupPoints.blue : '—';
+  const white = ready ? regularCupPoints.silver + extraCupPoints.white : '—';
+  const showCupStandings = cupPlay && cupScope();
+  document.querySelector('#cupStandings').hidden = !showCupStandings;
+  for (const selector of showCupStandings ? ['#cupScorePreview','#cupStandingsScore'] : ['#cupScorePreview']) {
+    const [b,w] = document.querySelectorAll(`${selector} strong`);
+    b.textContent = blue; w.textContent = white;
+  }
+  document.querySelector('#cupPointsStatus').textContent = standingsNote;
+  document.querySelector('#cupStandingsStatus').textContent = standingsNote;
+}
+
+async function refreshCompetitionPoints({ native = false, settled } = {}) {
+  const snapshot = playerData, id = snapshot?.tournament?.id, userId = session?.user?.id;
   if (!id) return;
+  const board = standingsBoard();
+  if (settled) {
+    if (!board || settled.tournament_id !== id) return;
+    board.pending.set(settled.id, settled);
+    if (!board.rows.has(settled.id)) board.rows.set(settled.id, settled);
+  }
   const request = ++pointsRequest;
+  const current = () => request === pointsRequest && playerData === snapshot && snapshot.tournament?.id === id && session?.user?.id === userId;
+  const checkResults = board && (native || board.pending.size || board.unavailable.size);
+  const verifyNativeActor = async () => {
+    if ((await getCurrentSession())?.user?.id !== userId || !cupScope() || standingsBoard() !== board) throw new Error('Playing account changed');
+  };
+  if (checkResults) {
+    standingsSync = 'Checking standings…'; standingsNote = 'Checking Cup standings…';
+    if (settled) { renderCup(); renderRecentResults(); } else displayCompetitionPoints();
+    setSyncStatus(standingsSync, true);
+  }
   try {
-    const data = await readCompetitionSummary(await getSupabase(), id);
-    if (request !== pointsRequest || id !== playerData?.tournament?.id) return;
-    extraCupPoints = { id, ...data };
-    displayCompetitionPoints();
+    const client = await getSupabase();
+    if (cupPlay) await verifyNativeActor();
+    if (!current()) return;
+    const [data, results] = await Promise.all([readCompetitionSummary(client, id).catch(() => null),
+      checkResults ? readCupResults(client,id,board.rows,board.pending).catch(() => null) : null]);
+    if (cupPlay) await verifyNativeActor();
+    if (!current()) return;
+    const wasChecking = Boolean(standingsSync);
+    standingsSync = ''; standingsNote = '';
+    if (data && (!checkResults || results?.complete)) extraCupPoints = { id, userId, ...data }; else standingsUnavailable();
+    if (checkResults) {
+      if (results) {
+        board.rows = results.rows; board.unavailable = results.unavailable;
+        for (const key of board.pending.keys()) if (!board.unavailable.has(key)) board.pending.delete(key);
+      } else {
+        // A transport failure cannot revoke an unrelated verified final. Don't
+        // present an old scheduled row (or the aggregate) as a current verdict.
+        for (const m of board.rows.values()) if (m.status !== 'final' || board.pending.has(m.id)) board.unavailable.add(m.id);
+      }
+      renderCup(); renderRecentResults();
+      if (settled && !document.querySelector('#homeView').hidden) weekendNext.visit();
+    } else displayCompetitionPoints();
+    if (wasChecking || standingsSync) setSyncStatus('Synced');
   } catch {
-    if (request !== pointsRequest || id !== playerData?.tournament?.id) return;
-    extraCupPoints = null;
-    displayCompetitionPoints('Cup totals unavailable. Reopen Home to retry.');
+    if (!current()) return;
+    standingsUnavailable();
+    if (standingsSync) setSyncStatus(standingsSync, true);
+    if (board) {
+      board.unavailable = new Set(board.rows.keys());
+      renderCup(); renderRecentResults();
+    } else displayCompetitionPoints();
   }
 }
 
 function renderCup() {
   const matchList = document.querySelector('#cupMatchList');
   matchList.replaceChildren();
-  const matches = playerData.matches;
+  const matches = standingsMatches();
   if (!matches.length) {
     matchList.append(element('p', 'empty-panel', 'Pairings will appear after the administrator publishes them.'));
   }
@@ -528,16 +648,18 @@ function renderCup() {
     const details = element('div');
     details.append(element('strong', '', match.name));
     details.append(element('small', '', `${match.courses?.name ?? 'Course TBA'} · ${formatName(match.format)}`));
-    for (const segment of playerData.segments.filter(item => item.match_id === match.id)) {
+    for (const segment of match.match_segments) {
       details.append(element('small', '', memberSegmentLabel(segment)));
+      const verdict = sideVerdict(match,segment);
+      if (verdict) details.append(element('small', '', verdict));
       const names = (segment.match_segment_players ?? []).map(player => player.profiles?.display_name || 'Player');
       details.append(element('small', '', `Assignments: ${names.join(', ') || 'TBA'}`));
     }
-    row.append(details, element('strong', '', match.status.toUpperCase()));
+    row.append(details, element('strong', '', resultStatus(match.id,match.status.toUpperCase())));
     matchList.append(row);
   }
 
-  regularCupPoints = playerData.segments.reduce((sum, segment) => {
+  regularCupPoints = cupPlay ? nativeCupPoints(matches) : playerData.segments.reduce((sum, segment) => {
     const points = matchPoints(
       { differential: Number(segment.differential), holesPlayed: Number(segment.holes_played) },
       segmentHoleCount({ startHole: segment.start_hole, endHole: segment.end_hole }),
@@ -703,6 +825,13 @@ function selectedMatch() {
 }
 
 const currentTournament = status => ['live', 'open', 'setup'].includes(status);
+
+function cupScope() {
+  const tournament = playerData?.tournament, userId = session?.user?.id;
+  if (!userId || playerData?.profile.id !== userId || !uses2027TeeRules(tournament) || !currentTournament(tournament.status)
+      || !playerData.memberships.some(m => m.status === 'active' && m.tournaments?.id === tournament.id)) return null;
+  return { userId, edition:tournament.id, tournament, courses:playerData.courses };
+}
 
 function hasCorrectionRole(data = playerData) {
   const tournament = data?.tournament;
@@ -896,6 +1025,7 @@ async function onHoleCorrectionSaved(target, result) {
   }
   playerData.statistics = fresh.statistics;
   playerData.commentaries = fresh.commentaries;
+  if (cupPlay) void refreshCompetitionPoints({ native:true });
   renderLiveMatch();
   renderCup();
   renderRecentResults();
@@ -1273,6 +1403,7 @@ function renderHoleOutcomeScorecard() {
         if (result.finalized) Object.assign(segment, { status: 'final', differential: result.differential, holes_played: result.holes_played });
         if (selectedMatch()?.id !== segment.match_id) return;
         if (result.match_finalized) selectedMatch().status = 'final';
+        if (result.finalized && result.outcome?.segment_id === segment.id && result.outcome.hole_number === holeNumber) nativeNineSettled(selectedMatch());
         const message = result.match_finalized ? 'Hole outcome saved. Match complete.'
           : result.finalized ? 'Match-play segment complete.' : 'Hole outcome saved and locked.';
         showMessage(result.completion_warning ? `${message} Individual scorecards need review: ${result.completion_warning}` : message);
@@ -1301,7 +1432,8 @@ function renderScorecard() {
   rememberCardBinding();
   if (renderTexasScrambleScorecard()) return;
   teamScorecard.hidden = true;
-  if (renderHoleOutcomeScorecard() && !selectedIndividualSegments().length) {
+  if (renderHoleOutcomeScorecard() && (!selectedIndividualSegments().length || (cupPlay && !selectedTee))) {
+    if (cupPlay && !selectedTee && selectedIndividualSegments().length) showMessage('Ask the organizer to finish setting up the individual scorecard.');
     scorecard.hidden = true;
     emptyScorecard.hidden = true;
     saveButton.hidden = true;
@@ -1452,6 +1584,7 @@ courseSelect.addEventListener('change', () => {
 });
 
 teeSelect.addEventListener('change', trackScoreSave(async () => {
+  if (cupPlay) return; // A tournament player never sets the tee.
   const {choices} = playingTeeOptions(currentCourse());
   selectedTee = choices.find(tee => tee.id === teeSelect.value);
   const facts = document.querySelectorAll('#teeFacts b');
@@ -1599,6 +1732,7 @@ saveButton.addEventListener('click', trackScoreSave(async () => {
         const completion = await completeMatchIfReady(match.id);
         if (completion?.finalized) {
           match.status = 'final';
+          nativeNineSettled(match);
           if (onSubmittedCard()) redrawKeepingHoleDrafts(renderScorecard);
           savedMessage = 'Scores saved. Match complete.';
           if (completion.commentary_eligible) {
@@ -1873,8 +2007,24 @@ async function start() {
     setSyncStatus('Loading…', true);
     document.querySelector('#playerName').textContent = playerData.profile.display_name || session.user.user_metadata?.full_name || 'Golfer';
     handicapInput.value = onFileHandicap(playerData.profile) ?? '';
-    populateCourses();
-    selectNextPlayableAssignment();
+    if (cupScope()) cupPlay = installCupMatchups(document.querySelector('#scoreView'), { context: cupScope, getClient: getSupabase, getSession: getCurrentSession,
+      onSettled: settled => { void refreshCompetitionPoints({ settled }); },
+      onComplete: cupSideCompleted,
+      // A partner can post the first shared hole and create my round without changing my matchup.
+      nativeBinding: (f, userId) => cardBinding(userId, f.assignment.matches, f.segments, f.squad, f.assignment.matches.cup_tee_id ? null : f.rounds[0]),
+      openNative(f, keepDraft) {
+        if (!keepDraft) {
+          showMessage('');
+          // The old native renderers use these as bindings, not as player setup controls.
+          const match = f.assignment.matches, courseId = f.squad?.texas_scramble_sessions.course_id || match.course_id || f.rounds[0]?.course_id;
+          matchSelect.replaceChildren(new Option(match.name, match.id));
+          const course = playerData.courses.find(c => c.id === courseId);
+          courseSelect.replaceChildren(...(course ? [new Option(course.name, course.id)] : []));
+        }
+        applyWeekendMatch(f, keepDraft);
+        return { hasDraft: hasHoleDrafts, isBusy: () => pendingScoreWrites > 0 };
+      } });
+    else { populateCourses(); selectNextPlayableAssignment(); }
     renderMemberHome();
     installCompetitionTools(dashboardView, 'member', async () => {
       const tournament = playerData.tournament;

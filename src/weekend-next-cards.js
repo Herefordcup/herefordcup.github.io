@@ -5,10 +5,10 @@ const playable = status => status === 'live' || status === 'scheduled';
 const sideKey = { cardinal: 'blue', silver: 'white' };
 const validSide = side => side === 'cardinal' || side === 'silver';
 const posted = rows => rows?.some(row => row.count > 0);
-const matchFields = `user_id,team,matches!inner(id,tournament_id,name,starts_at,status,format,scoring_mode,course_id,courses(name),
-  match_players(user_id,team),rounds(scores!scores_round_id_fkey(count)),
+const projection = forPlay => `user_id,team,matches!inner(id,tournament_id,name,starts_at,status,format,scoring_mode,course_id,${forPlay ? 'cup_tee_id,' : ''}courses(name),
+  match_players(user_id,team),rounds(${forPlay ? 'user_id,course_id,tee_id,' : ''}scores!scores_round_id_fkey(count)),
   match_segments(status,start_hole,end_hole,format,scoring_mode,handicap_allowance,match_stroke_cap,point_value,entry_mode,match_segment_players(user_id,side,profiles(display_name)),match_hole_outcomes(count)),
-  texas_scramble_squads!texas_scramble_squads_match_id_fkey(id,match_id,session_id,side,status,texas_scramble_sessions(id,tournament_id,course_id,tee_id,status),
+  texas_scramble_squads!texas_scramble_squads_match_id_fkey(id,match_id,session_id,side,status,texas_scramble_sessions(id,tournament_id,course_id,tee_id,status${forPlay ? ',start_hole,end_hole' : ''}),
     texas_scramble_squad_players!texas_scramble_squad_players_squad_id_fkey(squad_id,user_id),texas_scramble_hole_scores(count)))`;
 
 export async function readWeekendSheet(client, edition) {
@@ -19,10 +19,12 @@ export async function readWeekendSheet(client, edition) {
 
 // Neither the full pair RPC (18 scored holes per card) nor a directory-wide
 // score read belongs on Home. These projections are restricted to my own cards.
-export async function readWeekendCards(client, edition, userId, readSheet) {
+export async function readWeekendCards(client, edition, userId, readSheet, { forPlay = false } = {}) {
+  const matchFields = projection(forPlay);
+  const ownMatches = client.from('match_players').select(matchFields).eq('user_id', userId).eq('matches.tournament_id', edition).in('matches.status', ['scheduled', 'live']);
   const [m, p, sheet] = await Promise.all([
-    client.from('match_players').select(matchFields).eq('user_id', userId).eq('matches.tournament_id', edition).in('matches.status', ['scheduled', 'live']),
-    client.from('pair_scramble_matches').select('id,tournament_id,name,course_id,tee_id,course_name,tee_name,started_at,roster,pair_scramble_nines(nine,settled)')
+    forPlay ? ownMatches.eq('matches.rounds.user_id', userId) : ownMatches,
+    client.from('pair_scramble_matches').select(`id,tournament_id,name,course_id,tee_id,course_name,tee_name,started_at,${forPlay ? 'plan_version,' : ''}roster,pair_scramble_nines(nine,settled)`)
       .eq('tournament_id', edition).contains('roster', JSON.stringify([{ user_id: userId }])),
     readSheet ? readWeekendSheet(client, edition) : null,
   ]);
@@ -32,7 +34,7 @@ export async function readWeekendCards(client, edition, userId, readSheet) {
 
 // Hydrate one player's one physical card, only in response to opening it.
 // A sheet can be published after the portal's initial match options were built.
-export async function readWeekendMatch(client, target, userId) {
+export async function readWeekendMatch(client, target, userId, { forPlay = false } = {}) {
   const { cardId, edition, kind } = target;
   const { data: row, error } = await client.from('match_players').select(`user_id,team,matches!inner(*,courses(name),
     match_players(user_id,team,profiles(display_name)),rounds(*,scores!scores_round_id_fkey(*)),match_handicaps:rounds(match_id,user_id,tee_id,course_handicap),
@@ -44,7 +46,7 @@ export async function readWeekendMatch(client, target, userId) {
   if (error || row?.user_id !== userId || m?.id !== cardId || m.tournament_id !== edition || !playable(m.status)) throw new Error('Assigned match changed');
   const { match_segments: segments, texas_scramble_squads: squad, rounds, ...match } = m;
   if (!Array.isArray(segments) || !Array.isArray(rounds) || rounds.some(r => r.user_id !== userId || r.match_id !== cardId)
-    || segments.some(s => s.match_id !== cardId) || (!squad && !enterableSegments(m, userId))
+    || segments.some(s => s.match_id !== cardId) || (!squad && !enterableSegments(m, userId, forPlay))
     || (kind === 'texas') !== Boolean(squad) || (squad && (squad.id !== target.squadId || !assignedTexasSquad(squad, cardId, edition, userId)))) throw new Error('Assigned scorecard changed');
   return { assignment: { user_id: userId, team: row.team, matches: match }, segments, squad, rounds, outcomes: segments.flatMap(s => s.match_hole_outcomes || []) };
 }
@@ -55,14 +57,18 @@ function matchesSlot(slot, kind, sides, courseId, teeId) {
     && samePlayers(slot.blue, sides.blue) && samePlayers(slot.white, sides.white);
 }
 function withPartners(names) { return names.length ? `With ${names.join(', ')}` : ''; }
-function enterableSegments(match, userId) {
+function enterableSegments(match, userId, allowMissingSetup = false, pointsOnly = allowMissingSetup) {
   const all = match.match_segments;
   if (!Array.isArray(all)) return null;
-  if (!all.length) return match.course_id && !individualEntryBlockReason([match]) ? [] : null;
+  const hasCourse = Boolean(match.course_id) || allowMissingSetup;
+  if (!all.length) return !pointsOnly && hasCourse && !individualEntryBlockReason([match]) ? [] : null;
   const assigned = all.filter(s => s.match_segment_players?.some(p => p.user_id === userId));
   const mine = assigned.filter(s => playable(s.status));
+  // Ordinary points come from a played nine. Texas and pairs have their own
+  // result sources and do not pass through this test for a fixed point value.
+  if (pointsOnly && !mine.some(s => Number(s.point_value) > 0)) return null;
   if (mine.some(s => s.entry_mode === 'hole_outcomes')) return mine;
-  return mine.length && match.course_id && !individualEntryBlockReason(assigned.filter(s => s.entry_mode !== 'hole_outcomes')) ? mine : null;
+  return mine.length && hasCourse && !individualEntryBlockReason(assigned.filter(s => s.entry_mode !== 'hole_outcomes')) ? mine : null;
 }
 // The native Texas writer checks active edition membership and this physical squad, not today's Cup side.
 function assignedTexasSquad(squad, matchId, edition, userId) {
@@ -71,7 +77,7 @@ function assignedTexasSquad(squad, matchId, edition, userId) {
     && session?.id && session.id === squad.session_id && session.tournament_id === edition && playable(session.status)
     && Array.isArray(roster) && roster.every(p => p.squad_id === squad.id) && roster.some(p => p.user_id === userId);
 }
-function matchCandidate(row, slot, { edition, userId, people }) {
+function matchCandidate(row, slot, { edition, userId, people, forPlay = false, pointsOnly = forPlay }) {
   const m = row.matches;
   if (!people.has(userId) || row.user_id !== userId || !m?.id || m.tournament_id !== edition || !playable(m.status)) return;
   const squad = m.texas_scramble_squads;
@@ -89,7 +95,7 @@ function matchCandidate(row, slot, { edition, userId, people }) {
     underway = posted(squad.texas_scramble_hole_scores);
   } else {
     if (slot) return; // A Friday Texas target must resolve to an actual squad.
-    const mine = enterableSegments(m, userId);
+    const mine = enterableSegments(m, userId, forPlay, pointsOnly);
     if (!mine) return;
     const lines = mine.sort((a,b) => a.start_hole-b.start_hole).map(s => {
       const side = s.match_segment_players.find(p => p.user_id === userId).side;
@@ -119,17 +125,20 @@ function pairCandidate(p, slot, { edition, userId, people }) {
 
 const pinehurstDay = new Intl.DateTimeFormat('en-US', {timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'});
 
-export function nextAssignedCard({ matches, pairs, sheet }, scope, now) {
+export function assignedWeekendCards({ matches, pairs, sheet }, scope) {
   const slots = new Map();
   for (const slot of sheet?.groups || []) {
     if (!slot?.card_id || slots.has(slot.card_id)) throw new Error('Ambiguous tee sheet');
     slots.set(slot.card_id, slot);
   }
+  return [...matches.map(m => matchCandidate(m, slots.get(m.matches?.id), scope)), ...pairs.map(p => pairCandidate(p, slots.get(p.id), scope))].filter(Boolean);
+}
+
+export function nextAssignedCard(source, scope, now) {
   // The first gross usually arrives after tee time. Keep today's latest due slot
   // ahead of a later booking, without advertising yesterday's untouched card.
   const today=pinehurstDay.format(now);
-  const cards = [...matches.map(m => matchCandidate(m, slots.get(m.matches?.id), scope)), ...pairs.map(p => pairCandidate(p, slots.get(p.id), scope))]
-    .filter(Boolean).map(card=>{
+  const cards = assignedWeekendCards(source, scope).map(card=>{
       const time=Date.parse(card.starts);
       const due=Number.isFinite(time) && time<=now && pinehurstDay.format(time)===today;
       const rank=card.underway ? 0 : due ? 1 : time>now ? 2 : 3;

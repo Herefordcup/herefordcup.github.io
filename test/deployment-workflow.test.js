@@ -77,7 +77,13 @@ test('migration history parser rejects incomplete, divergent, and unexpected his
   const local = localMigrationVersions();
   const competitionRelease = [...BASELINE_VERSIONS, '029', '030', '031', '032', '033', '034', '035', '036', '037', '038', '039', '040', '041', '042', '043', '044', '045', '046'];
   const weekendRelease = [...competitionRelease,'047','048'];
-  assert.deepEqual(local, [...weekendRelease,'049','050','051','052']);
+  const playingRulesRelease = [...weekendRelease,'049','050','051','052'];
+  const sideCards = [...playingRulesRelease,'053','054','055'];
+  assert.deepEqual(local, [...sideCards,'056']);
+  assert.doesNotThrow(() => verifyMigrationHistory('prefix', listOutput(local, sideCards), local));
+  assert.throws(() => verifyMigrationHistory('complete', listOutput(local, sideCards), local), /every checked-out migration/);
+  assert.doesNotThrow(() => verifyMigrationHistory('prefix', listOutput(local, playingRulesRelease), local));
+  assert.throws(() => verifyMigrationHistory('complete', listOutput(local, playingRulesRelease), local), /every checked-out migration/);
   assert.doesNotThrow(() => verifyMigrationHistory('prefix', listOutput(local, weekendRelease), local));
   assert.throws(() => verifyMigrationHistory('complete', listOutput(local, weekendRelease), local), /every checked-out migration/);
   assert.doesNotThrow(() => verifyMigrationHistory('prefix', listOutput(local, competitionRelease), local));

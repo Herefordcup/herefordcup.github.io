@@ -1,0 +1,11 @@
+#scoreView[data-cup-matchups] [hidden] { display: none !important; }
+#scoreView[data-cup-matchups] #roundWorkspace { grid-template-columns: minmax(0, 1fr); }
+#cupMatchups ul { list-style: none; padding: 0; margin: 0; display: grid; gap: .75rem; }
+#cupMatchups li { min-width: 0; }
+#cupMatchups button { display: grid; gap: .35rem; width: 100%; min-height: 48px; padding: 1rem; text-align: left; color: inherit; background: white; border: 1px solid var(--line); cursor: pointer; }
+#cupMatchups button strong { font-size: 1.05rem; }
+#cupMatchups button span, #cupPlay [data-cup-label] { font-size: .88rem; line-height: 1.4; }
+#cupMatchups button:focus-visible, #cupPlay [data-cup-back]:focus-visible { outline: 3px solid #750014; outline-offset: 2px; }
+#cupPlay [data-cup-back] { min-height: 44px; margin-bottom: .5rem; }
+#cupPlay [data-cup-card] { padding: 1rem; background: white; border: 1px solid var(--line); }
+#cupPlay [data-cup-shell-status]:empty { margin: 0; }

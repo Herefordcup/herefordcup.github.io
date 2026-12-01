@@ -37,6 +37,7 @@ async function open(t, f, path) {
     const special = await f.project?.(q, one);
     if (special !== undefined) return { data: special };
     const tables = { tournaments: f.tournaments, courses: f.courses, tournament_memberships: f.memberships, profiles: f.profiles,
+      tees: f.courses.flatMap(c => c.tees.map(t => ({...t,course_id:c.id}))),
       matches: f.matches, match_segments: f.matches.flatMap(m => m.match_segments), rounds: f.rounds };
     const rows = (tables[q.table] ?? []).filter(r => Object.entries(q.filters).every(([k,v]) => k.includes('.') || r[k] === v));
     return { data: one ? rows[0] ?? null : rows };
@@ -44,9 +45,10 @@ async function open(t, f, path) {
   await page.exposeFunction('readRpc', async (name, args) => {
     const special = await f.rpc?.(name, args);
     if (special !== undefined) return { data: special };
-    if (name === 'save_match_plan_with_entry_modes') {
+    if (name === 'save_cup_side_match_plan') {
+      assert.equal(args.p_tee_id,tee);
       f.writes.push(args); const m = args.match_payload;
-      f.matches.push({ ...m, id: card, format: args.segment_payload[0].format, match_segments: args.segment_payload.map(({players,...s}, i) => ({
+      f.matches.push({ ...m, id: card, cup_tee_id:args.p_tee_id, format: args.segment_payload[0].format, match_segments: args.segment_payload.map(({players,...s}, i) => ({
         ...s, id: uuid(20+i), match_id: card, match_segment_players: players, match_hole_outcomes: [], status: 'scheduled' })) });
       return { data: card };
     }
@@ -89,6 +91,7 @@ test('new event plans submit separate regulation nines, format allowances and di
   await form.locator('[name=matchName]').fill('Synthetic two nines');
   await form.locator('[name=session]').fill('Morning');
   await form.locator('[name=startsAt]').fill('2027-03-20T08:00');
+  await form.locator('#matchCourse').selectOption(course);
   for (const nine of await cards.all()) {
     await nine.locator('[data-player-select]').nth(0).selectOption(golfer);
     await nine.locator('[data-player-select]').nth(1).selectOption(plus);
@@ -126,14 +129,13 @@ function scoredFixture(actor) {
       match_segment_players:[lineup(golfer,1,'cardinal',i),lineup(op,2,'silver',i)],match_hole_outcomes:[] })) };
   f.matches = [m];
   f.rounds = [golfer,plus,second].map((user_id,i)=>({ id:uuid(30+i), match_id:card, course_id:course, tee_id:tee, user_id, course_handicap:[38,-2,34][i],
-    tees: f.courses[0].tees[0], scores: f.holes.filter(h => actor === organizer || h.hole_number === 1).map(h=>({id:uuid(100+20*i+h.hole_number), round_id:uuid(30+i),user_id,hole_number:h.hole_number,gross_score:i === 1 ? 4 : 5})) }));
+    tees: f.courses[0].tees[0], scores: f.holes.filter(h => actor === organizer || h.hole_number === (user_id === second ? 10 : 1)).map(h=>({id:uuid(100+20*i+h.hole_number), round_id:uuid(30+i),user_id,hole_number:h.hole_number,gross_score:i === 1 ? 4 : 5})) }));
   f.project = (q, one) => {
     if (q.table !== 'match_players') return;
     assert.equal(q.filters.user_id, f.actor); assert.equal(q.filters['matches.tournament_id'], edition);
-    const match = structuredClone(m);
-    if (q.select.includes('match_segments(') && !/match_segments\(\*|match_stroke_cap/.test(q.select)) {
-      for (const s of match.match_segments) delete s.match_stroke_cap;
-    }
+    const { match_players, match_segments, texas_scramble_squads, ...base } = m;
+    const match = { ...base, courses: { name: f.courses[0].name }, cup_tee_id: null }; // Existing individual scorecard.
+    const own = f.rounds.filter(r => r.match_id === m.id && r.user_id === f.actor);
     const fields = /match_handicaps:rounds\(([^()]*)\)/.exec(q.select)?.[1];
     if (fields) {
       assert.deepEqual(fields.split(',').map(s=>s.trim()).sort(), ['course_handicap','match_id','tee_id','user_id']);
@@ -141,20 +143,55 @@ function scoredFixture(actor) {
     }
     if (one) {
       assert.equal(q.filters.match_id, card); assert.equal(q.filters['matches.rounds.user_id'], f.actor);
-      match.rounds = f.rounds.filter(r => r.user_id === f.actor);
-    } else match.rounds = [{ scores:[{count:1}] }];
-    const assignment = { user_id: f.actor, team:'cardinal', matches: match };
+      assert.match(q.select,/rounds\(\*,scores!scores_round_id_fkey\(\*\)\)/);
+      const withName = p => ({...p,profiles:{display_name:f.profiles.find(row=>row.id===p.user_id).display_name}});
+      Object.assign(match, { rounds:own.map(({tees,...r}) => r), texas_scramble_squads, match_players:match_players.map(withName),
+        match_segments:match_segments.map(s=>({...s,match_segment_players:s.match_segment_players.map(withName)})) });
+    } else if (q.select.includes('match_segments(')) {
+      // The chooser knows the binding and counts, not score rows or the field's handicaps.
+      const play = q.select.includes('cup_tee_id');
+      assert.equal(q.filters['matches.rounds.user_id'], play ? f.actor : undefined);
+      assert.doesNotMatch(q.select,/\*|gross_score|match_handicaps/);
+      if (play) assert.match(q.select,/rounds\(user_id,course_id,tee_id,scores!scores_round_id_fkey\(count\)\)/);
+      delete match.session;
+      if (!play) delete match.cup_tee_id;
+      match.rounds = (play ? own : f.rounds).map(r => ({ ...(play && {user_id:r.user_id,course_id:r.course_id,tee_id:r.tee_id}), scores:[{count:r.scores.length}] }));
+      Object.assign(match, { match_players, texas_scramble_squads, match_segments:match_segments.map(s => ({
+        status:s.status, start_hole:s.start_hole, end_hole:s.end_hole, format:s.format, entry_mode:s.entry_mode, scoring_mode:s.scoring_mode,
+        handicap_allowance:s.handicap_allowance, point_value:s.point_value, ...(q.select.includes('match_stroke_cap') && {match_stroke_cap:s.match_stroke_cap}),
+        match_segment_players:s.match_segment_players.map(({user_id,side,profiles}) => ({user_id,side,profiles:{display_name:profiles.display_name}})),
+        match_hole_outcomes:[{count:s.match_hole_outcomes.length}],
+      })) });
+    }
+    const assignment = { user_id:f.actor, team:f.memberships.find(m => m.user_id === f.actor).team, matches:match };
     return one ? assignment : [assignment];
   };
+  if (actor === golfer) f.rpc = (name,args) => {
+    if (name === 'get_friday_tee_sheet') { assert.deepEqual(args,{target_tournament_id:edition}); return {tournament_id:edition,sheet:null}; }
+    if (name === 'get_captain_draft') return {tournament_id:edition,status:'not_started',writable:true,entries:[],
+      roster:f.memberships.map(p=>({id:p.user_id,name:p.profiles.display_name,team:p.team}))};
+    if (!['get_competition_totals','request_tournament_membership'].includes(name)) {
+      f.writes.push(name); throw new Error(`Unexpected player RPC ${name}`);
+    }
+  };
   return f;
+}
+
+async function chooseSavedMatch(page) {
+  await page.locator('#memberNav').getByRole('button',{name:'Play',exact:true}).click();
+  const choice = page.locator(`#cupMatchups [data-cup-match-id="${card}"]`);
+  await expect(choice).toContainText('Two nines'); await expect(choice).toContainText('White tees');
+  await expect(page.locator('#roundWorkspace')).toBeHidden(); await choice.click();
+  await expect(page.locator('#scorecard')).toBeVisible(); await expect(page.locator('#scoreView .round-setup')).toBeHidden();
 }
 
 test('Play separates uncapped personal net from match strokes and reopens the exact card without losing drafts', async t => {
   const f = scoredFixture(golfer), secondRound = f.rounds.pop();
   f.profiles.find(p => p.id === golfer).handicap_index = 7; // A later profile edit cannot re-handicap a saved round.
   const page = await open(t,f,'portal.html');
+  await expect(page.locator('#homeHandicap')).toHaveText('7');
   await expect(page.locator('#matchPreview')).toContainText(/(?:one|1) (?:received )?stroke per hole/i);
-  await page.locator('#memberNav [data-member-view="score"]').click();
+  await chooseSavedMatch(page);
   const summary = page.locator('#segmentSummaries > div'), row = n => page.locator('#scorecard .hole-row').nth(n-1);
   await expect(page.locator('#courseHandicap')).toHaveText('38');
   await expect(page.locator('#assignmentSummary')).toContainText(/lowest.*18-hole/i);
@@ -173,32 +210,61 @@ test('Play separates uncapped personal net from match strokes and reopens the ex
   await expect(summary.nth(1)).toContainText(/Personal net 3\b.*Match net 5\b/i);
   await expect(row(12).locator('input')).toHaveValue('5');
   await expect(row(1).locator('input')).toHaveAttribute('readonly','');
+  await expect(row(1).locator('input')).toHaveValue('5');
+  assert.deepEqual(f.reads.filter(q => q.table === 'match_players' && q.filters.match_id).map(q => q.filters.match_id),[card,card]);
   assert.equal(f.writes.length,0);
 });
 
 test('a missing opponent round never turns a profile or the personal subtotal into a match net', async t => {
   const f = scoredFixture(golfer); f.rounds = f.rounds.filter(r=>r.user_id !== plus);
   const page = await open(t,f,'portal.html');
-  await page.locator('#memberNav [data-member-view="score"]').click();
+  await chooseSavedMatch(page);
   const front = page.locator('#segmentSummaries > div').first();
   await expect(front).toContainText(/Personal net 2\b/i);
   await expect(front).toContainText(/Match strokes pending/i);
   assert.doesNotMatch(await front.innerText(),/match net\s+\d/i);
-  await page.locator('#matchSelect').selectOption('');
-  await page.selectOption('#courseSelect',course); await page.selectOption('#teeSelect',tee);
-  await page.getByLabel('Hole 1 gross score',{exact:true}).fill('5');
-  await expect(page.locator('#grossTotal')).toHaveText('5');
-  await expect(page.locator('#netTotal')).toHaveText('5');
-  assert.doesNotMatch(await page.locator('#scorecard').innerText(),/match: \d stroke/i);
+  await expect(page.locator('#scorecard .hole-row').first()).not.toContainText(/Match: \d+ strokes?/i);
+  await expect(page.locator('#scorecard .hole-row').nth(9)).toContainText(/Match: 1 stroke/); // Only the front opponent is missing.
+  await page.getByRole('button',{name:'Back to matchups'}).click();
+  await expect(page.locator('#cupMatchups [data-cup-match-id]')).toHaveCount(1);
+  await expect(page.locator('#scoreView')).not.toContainText(/personal round|standalone/i,{useInnerText:true});
+  assert.deepEqual(f.writes,[]);
 });
 
-test('Play does not use a round from a different tee for match strokes when the two startup reads race', async t => {
+test('a stale projected handicap cannot supply match strokes or change the tee of the actual saved round', async t => {
   const f = scoredFixture(golfer), existingProjection = f.project;
-  f.project = (q, one) => q.table === 'rounds' && q.filters.user_id === golfer ? [] : existingProjection(q,one);
+  f.profiles.find(p=>p.id===golfer).handicap_index=7;
   const alternative = { ...f.courses[0].tees[0], id:uuid(90),name:'Copper' }; f.courses[0].tees.push(alternative);
-  const page = await open(t,f,'portal.html'); await page.locator('#memberNav [data-member-view="score"]').click();
-  await page.selectOption('#teeSelect',alternative.id); await page.getByLabel('Hole 1 gross score',{exact:true}).fill('5');
-  await expect(page.locator('#segmentSummaries > div').first()).toContainText(/Match strokes pending/i);
+  let staleList=false;
+  f.project = (q, one) => {
+    if (q.table === 'rounds' && q.filters.user_id === golfer) return []; // The parallel dashboard read did not see the saved round yet.
+    const projected = existingProjection(q,one);
+    if (q.table === 'match_players' && q.select.includes('match_handicaps:rounds(')) {
+      const match = (one ? projected : projected[0]).matches;
+      match.match_handicaps.find(r => r.user_id === golfer).tee_id = alternative.id;
+    }
+    if (staleList && q.table==='match_players' && !one && q.select.includes('cup_tee_id')) projected[0].matches.rounds[0].tee_id=alternative.id;
+    return projected;
+  };
+  const page = await open(t,f,'portal.html'); await chooseSavedMatch(page);
+  await expect(page.locator('[data-cup-label]')).toContainText('White tees');
+  const first = page.getByLabel('Hole 1 gross score',{exact:true}); await expect(first).toHaveValue('5'); await expect(first).toHaveAttribute('readonly','');
+  await page.getByLabel('Hole 12 gross score',{exact:true}).fill('5');
+  const summaries=page.locator('#segmentSummaries > div');
+  for (const [i,personal] of ['2','3'].entries()) {
+    await expect(summaries.nth(i)).toContainText(`Personal net ${personal}`);
+    await expect(summaries.nth(i)).toContainText(/Match strokes pending/i);
+    await expect(summaries.nth(i)).not.toContainText(/match net\s+\d/i);
+  }
+  await expect(page.locator('#scorecard')).not.toContainText(/Match: \d+ strokes?/i);
+  await expect(page.locator('#scoreView')).not.toContainText(/Copper/i,{useInnerText:true});
+
+  // If the chooser's own-round projection is stale too, the detail read must refuse the card outright.
+  staleList=true; await page.getByRole('button',{name:'Back to matchups'}).click();
+  const choice=page.locator(`#cupMatchups [data-cup-match-id="${card}"]`);await expect(choice).toContainText('Copper tees');await choice.click();
+  const notice=page.locator('[data-cup-shell-status]');await expect(notice).toBeVisible();await expect(notice).toContainText(/could not be verified/i);
+  await expect(page.locator('#roundWorkspace')).toBeHidden();await expect(page.locator('#scoreView select:visible,#scoreView input:visible')).toHaveCount(0);
+  assert.equal(f.rounds.find(r=>r.user_id===golfer).tee_id,tee); assert.deepEqual(f.writes,[]);
 });
 
 test('Admin previews the stored stroke policy but never replaces a saved result with a browser recalculation', async t => {
@@ -221,6 +287,7 @@ for (const start of [1,10]) test(`the event can publish only the ${start === 1 ?
   await form.locator('.remove-segment').nth(start === 1 ? 1 : 0).click();
   const matchName = form.locator('[name=matchName]'); await matchName.fill('One nine');
   await form.locator('[name=session]').fill('Morning'); await form.locator('[name=startsAt]').fill('2027-03-20T08:00');
+  await form.locator('#matchCourse').selectOption(course);
   await form.locator('[name=format]').selectOption('fourball');
   const slots = form.locator('[data-player-select]');
   for (const [i,id] of [organizer,golfer,plus,second].entries()) await slots.nth(i).selectOption(id);
@@ -244,6 +311,7 @@ test('the event planner keeps the returning golfer, rule-controlled net mode and
   await front.locator('[name=scoringMode]').selectOption('gross');
   await front.locator('[name=format]').selectOption('singles');
   await expect(front.locator('[name=scoringMode]')).toHaveValue('net'); await expect(allowance).toHaveValue('100');
+  await form.locator('#matchCourse').selectOption(course);
   for (const [nine,ids] of [[front,[organizer,plus]],[back,[golfer,second]]]) {
     for (const [i,id] of ids.entries()) await nine.locator('[data-player-select]').nth(i).selectOption(id);
   }
@@ -265,6 +333,11 @@ test('a planner save and retained Admin scorecard agree with the database-stampe
   const db = await createMixedEntryFixture({ throughMigration: 50 }); t.after(() => db.db.close());
   const read = (sql, args = []) => db.as(db.admin, sql, args);
   await db.db.query("update public.tournaments set slug='hereford-cup-2027',edition_year=2027 where id=$1",[db.tournament]);
+  // This 050 fixture exercises an existing unbound scorecard and its original individual rounds.
+  const [unbound] = await read('select public.save_match_plan_with_entry_modes($1,$2) id', [
+    JSON.stringify({tournament_id:db.tournament,name:'Existing singles',session:'Morning',course_id:db.tee.course_id}),
+    JSON.stringify([{segment_number:1,start_hole:1,end_hole:9,format:'singles',scoring_mode:'net',entry_mode:'individual_scores',
+      handicap_allowance:100,point_value:1,players:db.players.slice(0,2)}])]);
   const f = fixture(db.admin);
   f.tournaments = await read('select * from public.tournaments where id=$1',[db.tournament]);
   f.profiles = await read('select id,role,display_name from public.profiles where id=$1',[db.admin]);
@@ -298,6 +371,7 @@ test('a planner save and retained Admin scorecard agree with the database-stampe
     return one ? matches[0] : matches;
   };
   const planner = await open(t,f,`admin.html?tool=matches&edition=${db.tournament}`), form=planner.locator('#matchPlanForm');
+  await form.locator('#matchPlanExisting').selectOption(unbound.id); await form.locator('#addSegment').click();
   await form.locator('[name=matchName]').fill('Synthetic singles'); await form.locator('[name=session]').fill('Morning');
   await form.locator('[name=startsAt]').fill('2027-03-21T08:00'); await form.locator('#matchCourse').selectOption(db.tee.course_id);
   for (const [i, opponent] of [db.white,db.whitePartner].entries()) {
