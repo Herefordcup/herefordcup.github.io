@@ -493,12 +493,13 @@ export async function saveCourseWithTee({ course, tee, holes, userId }) {
   return { course: savedCourse, tee: savedTee };
 }
 
-export async function saveMatchPlan({ match, segments }) {
+export async function saveMatchPlan({ match, segments, cupTeeId }) {
   const supabase = await getSupabase();
-  const { data, error } = await supabase.rpc('save_match_plan_with_entry_modes', {
-    match_payload: match,
-    segment_payload: segments,
-  });
+  const args = { match_payload: match, segment_payload: segments };
+  const cupPlan = cupTeeId !== undefined || Object.hasOwn(match, 'intent');
+  const { data, error } = cupPlan
+    ? await supabase.rpc('save_cup_side_match_plan', { ...args, p_tee_id: cupTeeId ?? null })
+    : await supabase.rpc('save_match_plan_with_entry_modes', args);
   if (error) throw error;
   return data;
 }
@@ -523,6 +524,16 @@ export async function saveTexasScramblePlan({ session, squads }) {
   const { data, error } = await supabase.rpc('save_texas_scramble_plan', {
     session_payload: session,
     squad_payload: squads,
+  });
+  if (error) throw error;
+  return data;
+}
+
+export async function setCupTexasVenue({ tournamentId, sessionId, expectedUpdatedAt, courseId, teeId }) {
+  const client = await getSupabase();
+  const { data, error } = await client.rpc('set_cup_texas_venue', {
+    p_tournament_id: tournamentId, p_session_id: sessionId, p_expected_updated_at: expectedUpdatedAt,
+    p_course_id: courseId, p_tee_id: teeId,
   });
   if (error) throw error;
   return data;

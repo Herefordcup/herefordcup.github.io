@@ -1,11 +1,13 @@
 import { validateSegments } from './formats.js?v=cup-rules-2027-1';
+import { createCupPlanTee, individualCupNines, newCupPlanEntryError } from './cup-side-plan.js?v=cup-play-1';
+import { createLegacyRoundSetup } from './cup-legacy-setup.js?v=cup-play-1';
 import { bindCupNine, cupNineError, cupPlanApplies, cupPlanHelp, newCupNine, singleNineBounds } from './match-planning.js?v=cup-rules-2027-1';
 import { onFileHandicap } from './profile-handicap.js?v=weekend-flow-1';
-import { installCompetitionTools, readCompetitionPlayers, readCompetitionSummary } from './competition-hub.js?v=cup-rules-2027-1';
-import { readWeekendTarget, checkWeekendTarget, openWeekendTarget, verifyRetainedTarget, verifyNativeTarget, pinAdminData, adminCompetitionRoutes, unavailable } from './weekend-admin-target.js?v=cup-rules-2027-1';
+import { installCompetitionTools, readCompetitionPlayers, readCompetitionSummary } from './competition-hub.js?v=cup-play-1';
+import { readWeekendTarget, checkWeekendTarget, openWeekendTarget, verifyRetainedTarget, verifyNativeTarget, pinAdminData, adminCompetitionRoutes, unavailable } from './weekend-admin-target.js?v=cup-play-1';
 import { selectActiveTournament } from './member.js?v=member-role-1';
-import { scrambleLocalStart, scrambleLockReason } from './texas-scramble-planner.js?v=compact-scorecard-1';
-import { isCup2027 as uses2027TexasRules, allowedCupTee, hasTexasRating, isCupFriday } from './cup-2027-rules.js?v=cup-rules-2027-1';
+import { isFirstVenueOnly, scrambleLocalStart, scrambleLockReason } from './texas-scramble-planner.js?v=cup-play-1';
+import { isCup2027, allowedCupTee, hasTexasRating, isCupFriday } from './cup-2027-rules.js?v=cup-rules-2027-1';
 import { applyMemberCardVisibility, createMutationGate, easternDateTimeInput, easternDateTimeToIso, filterActiveMemberships, isEditionOrganizer, isPublishedArchive, moveFocusFromFilteredCard, optionalNumber, renameMatchPlanPayload, segmentPlayerFromMembership, segmentPlayerOptions, tournamentCompletionReadiness, tournamentTeamLabel } from './admin-helpers.js?v=competition-2027-1';
 import { summarizeLegacyLedger } from './legacy-ledger.js?v=legacy-ledger-2';
 import { deriveSegmentResult, matchStrokeRule } from './match-results.js?v=cup-rules-2027-1';
@@ -37,6 +39,7 @@ import {
   saveLegacyResult,
   saveMatchPlan,
   saveTexasScramblePlan,
+  setCupTexasVenue,
   saveTournamentRule,
   setTournamentMemberHandicap,
   setTournamentMemberRole,
@@ -45,7 +48,7 @@ import {
   uploadLegacyPhoto,
   updateCommentaryStatus,
   updateCommentaryText,
-} from './supabase.js?v=cup-rules-2027-1';
+} from './supabase.js?v=cup-play-1';
 
 const courseForm = document.querySelector('#courseForm');
 const holesContainer = document.querySelector('#adminHoles');
@@ -57,6 +60,12 @@ const matchPlanSubmit = matchPlanForm.querySelector('button[type="submit"]');
 const matchPlanMessage = document.querySelector('#matchPlanMessage');
 const segmentRows = document.querySelector('#segmentRows');
 const segmentTemplate = document.querySelector('#segmentTemplate');
+const cupPlanTee = createCupPlanTee(matchPlanForm, getSupabase);
+const legacyRoundSetup = createLegacyRoundSetup(document.querySelector('#legacyRoundSetup'), { getClient:getSupabase, getSession:getCurrentSession,
+  context: () => editingMatch && !matchPlanSaving && !sideSetupRequested && !structureEdited && !matchPlanReadOnlyReason()
+    && matchPlanExisting.value === editingMatch.id && openedPlanEdition?.id === activeTournamentId() && editingMatch.tournament_id === activeTournamentId()
+    ? {actor:session.user.id, tournament:planTournament(), match:editingMatch, memberships:adminData.memberships,
+       course:adminData.courses.find(c => c.id === editingMatch.course_id)} : null });
 const texasScrambleForm = document.querySelector('#texasScrambleForm');
 const texasScrambleTournament = document.querySelector('#texasScrambleTournament');
 const texasScrambleSavedSession = document.querySelector('#texasScrambleSavedSession');
@@ -110,6 +119,10 @@ const defaultPars = [4, 4, 3, 5, 4, 4, 3, 5, 4, 4, 4, 3, 5, 4, 4, 3, 5, 4];
 let session;
 let adminData;
 let editingMatch = null;
+let sideSetupRequested = false;
+let openedPlanEdition;
+let planDirty = false;
+let structureEdited = false;
 let nameOnlyAtOpen = false;
 let matchPlanSaving = false;
 let matchPlanNeedsReload = false;
@@ -205,6 +218,7 @@ function renumberSegments() {
 }
 
 const planTournament = () => adminData.tournaments.find(t => t.id === activeTournamentId());
+const playingDate = () => matchPlanForm.elements.startsAt.value.slice(0,10) || planTournament()?.starts_on || '';
 const editingCupPlan = () => cupPlanApplies(planTournament(), editingMatch);
 
 function addSegment(segment) {
@@ -237,6 +251,7 @@ function addSegment(segment) {
     playerGrid.append(createPlayerSlot(slot, segment.match_segment_players?.find(player => player.playing_order === slot)));
   }
   card.querySelector('.remove-segment').addEventListener('click', () => {
+    planDirty = structureEdited = true;
     card.remove();
     renumberSegments();
     renderMatchPlanAccess();
@@ -258,8 +273,11 @@ function populateMatchPlanOptions(selectedId = '') {
 
 function openMatchPlan({ keepNewDetails = false } = {}) {
   editingMatch = tournamentMatchPlans().find(match => match.id === matchPlanExisting.value) ?? null;
+  openedPlanEdition = planTournament();
+  planDirty = structureEdited = false;
+  sideSetupRequested = false;
   // Never turn a stale, editable draft into a rename-only payload when a score arrives elsewhere.
-  nameOnlyAtOpen = matchHasSavedHoles(editingMatch);
+  nameOnlyAtOpen = matchHasSavedHoles(editingMatch) || Boolean(editingMatch?.cup_tee_id && matchHasRounds(editingMatch));
   const fields = matchPlanForm.elements;
   fields.startsAt.required = !editingMatch;
   if (!keepNewDetails) {
@@ -285,23 +303,60 @@ function openMatchPlan({ keepNewDetails = false } = {}) {
   renderMatchPlanAccess();
 }
 
+function matchHasRounds(match) {
+  return match && (match.rounds?.length || adminData.rounds.some(r => r.match_id === match.id));
+}
+
 function matchHasSavedHoles(match) {
   if (!match) return false;
   const rounds = match.rounds ?? adminData.rounds.filter(round => round.match_id === match.id);
   return rounds.some(round => round.scores?.length)
-    || match.match_segments.some(segment => segment.match_hole_outcomes?.length || segment.holes_played > 0);
+    || match.match_segments.some(segment => segment.match_hole_outcomes?.length || segment.holes_played > 0 || segment.status === 'final' || Math.abs(segment.differential) > 0);
 }
 
 function matchPlanReadOnlyReason() {
   if (matchPlanNeedsReload) return 'Reload this page before editing the saved match again.';
   const tournament = adminData.tournaments.find(row => row.id === activeTournamentId());
   if (!tournament || !['setup', 'open', 'live'].includes(tournament.status)) return 'This tournament is closed. Match plans are read-only.';
+  if (!canAdministerMatch({tournament_id:tournament.id})) return 'Only an administrator of this tournament can change its match plans.';
+  if (adminData.legacyEditions.some(e => e.source_tournament_id === tournament.id)) return 'This tournament is archived. Match plans are read-only.';
   if (editingMatch) {
     const current = adminData.matches.find(row => row.id === editingMatch.id && row.tournament_id === tournament.id);
     if (!current) return 'This match is no longer available. Select another match plan.';
     if (!['scheduled', 'live'].includes(current.status)) return 'This match is closed. Its plan is read-only.';
   }
   return '';
+}
+
+function needsCupTee(nines) {
+  return isCup2027(planTournament()) && (editingMatch?.cup_tee_id || sideSetupRequested || !editingMatch && individualCupNines(nines));
+}
+
+function syncCupPlanTee(reason, nines) {
+  const fields = matchPlanForm.elements;
+  const legacy = isCup2027(planTournament()) && editingMatch && !editingMatch.cup_tee_id && individualCupNines(editingMatch.match_segments);
+  const canOptIn = legacy && individualCupNines(nines) && !reason && !nameOnlyAtOpen && !matchHasRounds(editingMatch);
+  const setup = document.querySelector('#matchSetupTee');
+  document.querySelector('#matchLegacySetup').hidden = !legacy;
+  setup.hidden = !canOptIn;
+  setup.disabled = !canOptIn || matchPlanSaving;
+  setup.textContent = sideSetupRequested ? 'Keep original score entry' : 'Set up side scoring';
+  document.querySelector('#matchLegacyHelp').textContent = sideSetupRequested ? 'Side scoring will start only when you save this plan.'
+    : canOptIn ? 'This match keeps its original score entry unless you set up side scoring and save.' : 'This match keeps its original score entry.';
+  for (const card of segmentRows.children) {
+    // A bound card cannot silently switch back to another entry method.
+    const sideOnly = Boolean(editingMatch?.cup_tee_id || sideSetupRequested);
+    card.elements.format.querySelector('[value="foursomes"]').disabled = sideOnly;
+    card.elements.entryMode.querySelector('[value="hole_outcomes"]').disabled = sideOnly;
+  }
+  const cupTee = needsCupTee(nines);
+  const protectedPlan = nameOnlyAtOpen || reason && !matchPlanNeedsReload;
+  const mode = !cupTee ? 'off' : protectedPlan ? (editingMatch?.cup_tee_id ? 'saved' : 'off') : 'choose';
+  fields.courseId.required = mode === 'choose';
+  if (fields.courseId.options[0]) fields.courseId.options[0].text = cupTee ? 'Choose a course' : 'Course TBA';
+  cupPlanTee.sync({mode, tournament:planTournament(), match:editingMatch, course:adminData.courses.find(c => c.id === fields.courseId.value),
+    day:playingDate(), disabled:matchPlanSaving || Boolean(reason) || nameOnlyAtOpen});
+  return cupTee;
 }
 
 function renderMatchPlanAccess() {
@@ -313,9 +368,16 @@ function renderMatchPlanAccess() {
   for (const control of [fields.session, fields.startsAt, fields.courseId, document.querySelector('#addSegment'), ...segmentRows.children]) {
     control.disabled = locked || matchPlanSaving;
   }
+  const nines = [...segmentRows.children].map(card => ({format:card.elements.format.value, entry_mode:card.elements.entryMode.value}));
+  const entryError = newCupPlanEntryError(planTournament(), editingMatch, nines);
+  const sidePlan = syncCupPlanTee(reason, nines);
+  legacyRoundSetup.sync();
+  const legacyRestriction = !sidePlan && !globalAdministrator ? 'Saving the original scoring mode requires a global administrator.' : '';
+  if (entryError || legacyRestriction) matchPlanSubmit.disabled = true;
   if (editingCupPlan() && segmentRows.children.length >= 2) document.querySelector('#addSegment').disabled = true;
-  matchPlanState.textContent = reason || (locked
-    ? 'Only the match name can be changed after play is recorded.' : editingCupPlan() ? cupPlanHelp : '');
+  const nameOnlyNote = editingMatch?.cup_tee_id ? 'Only the match name can be changed after a round has started.'
+    : 'Only the match name can be changed after play is recorded.';
+  matchPlanState.textContent = reason || entryError || legacyRestriction || (nameOnlyAtOpen ? nameOnlyNote : editingCupPlan() ? cupPlanHelp : '');
 }
 
 function collectSegments() {
@@ -479,6 +541,9 @@ function collectTexasScramblePlan(tournamentId, session) {
   }
   const courseId = texasScrambleCourse.value || null;
   const teeId = texasScrambleTee.value || null;
+  const tournament = adminData.tournaments.find(t => t.id === tournamentId);
+  const official = isCup2027(tournament);
+  if (official && (!courseId || !teeId)) throw new Error('Choose the course and tee here before saving the Cup lineup.');
   const writeTee = !session || courseId !== hydratedScrambleTee.courseId || teeId !== hydratedScrambleTee.teeId;
   if (Boolean(courseId) !== Boolean(teeId)) throw new Error('Choose both course and tee or leave both for the players.');
   if (courseId && !adminData.courses.find(c => c.id === courseId)?.tees.some(t => t.id === teeId && ['M', 'U'].includes(t.rating_category))) {
@@ -487,8 +552,7 @@ function collectTexasScramblePlan(tournamentId, session) {
   const localStart = data.get('startsAt');
   // An unchanged wall clock must retain seconds and the correct instant on a DST overlap.
   const startsAt = session && localStart === scrambleLocalStart(session.starts_at) ? session.starts_at : easternDateTimeToIso(localStart);
-  const tournament = adminData.tournaments.find(t => t.id === tournamentId);
-  if (uses2027TexasRules(tournament)) {
+  if (official) {
     const changeRules = !session || Number(data.get('requiredTeeShots')) !== session.required_tee_shots;
     if (changeRules && Number(data.get('requiredTeeShots')) !== 4) throw new Error('The 2027 Texas Scramble requires four selected drives from every player.');
     if (teeId && (writeTee || startsAt !== session?.starts_at)) {
@@ -516,9 +580,9 @@ function populateTexasScrambleTees(teeId = '', { restore = false, suggest = fals
   const tournament = adminData.tournaments.find(t => t.id === texasScrambleTournament.value);
   const when = texasScrambleForm.elements.startsAt.value;
   const whiteOnly = isCupFriday(when) || (!when && course?.name === 'Pinehurst No. 3');
-  const official = uses2027TexasRules(tournament);
+  const official = isCup2027(tournament);
   const tees = (course?.tees ?? []).filter(tee => ['M', 'U'].includes(tee.rating_category) && (!official || hasTexasRating(tee)) && allowedCupTee(tournament, tee, {whiteOnly}));
-  const blank = official && course && !tees.length ? (whiteOnly ? 'No rated White tee available' : 'No eligible rated tee available') : 'Players select tee';
+  const blank = official && course && !tees.length ? (whiteOnly ? 'No rated White tee available' : 'No eligible rated tee available') : (official ? 'Select tee' : 'Players select tee');
   texasScrambleTee.replaceChildren(new Option(blank, ''), ...tees.map(tee => new Option(`${tee.name}${tee.rating === null || tee.slope === null ? ' · Rating pending' : ''}`, tee.id)));
   if (restore) {
     const previous = course?.tees?.find(t => t.id === teeId);
@@ -534,7 +598,14 @@ function selectedScrambleSession() {
 }
 
 function populateScrambleCourseChoices(courseId, teeId) {
-  texasScrambleCourse.replaceChildren(new Option('Players select course', ''), ...adminData.courses.map(course => new Option(course.name, course.id)));
+  const official = isCup2027(adminData.tournaments.find(t => t.id === texasScrambleTournament.value));
+  texasScrambleCourse.required = texasScrambleTee.required = official;
+  document.querySelector('#texasVenueHelp').textContent = !official
+    ? 'If course and tee are left open, the first squad member to choose them locks that selection for every squad.'
+    : selectedScrambleSession() && !selectedScrambleSession().tee_id
+      ? 'Set only the course and tee to keep this lineup and its saved drive minimum.'
+      : 'Choose the course and tee for every squad. Players open their assigned matchup without another setup step.';
+  texasScrambleCourse.replaceChildren(new Option(official ? 'Select course' : 'Players select course', ''), ...adminData.courses.map(course => new Option(course.name, course.id)));
   restoreScrambleChoice(texasScrambleCourse, courseId, 'Saved course (not in active catalog)');
   populateTexasScrambleTees(teeId, {restore:true});
 }
@@ -551,10 +622,10 @@ function hydrateTexasScramblePlanner() {
   const start = session?.start_hole ?? 1;
   const end = session?.end_hole ?? 18;
   const largestSquad = session ? Math.max(2, ...(session.texas_scramble_squads ?? []).map(s => s.squad_size)) : 4;
-  const official = uses2027TexasRules(adminData.tournaments.find(t => t.id === texasScrambleTournament.value));
+  const official = isCup2027(adminData.tournaments.find(t => t.id === texasScrambleTournament.value));
   fields.requiredTeeShots.readOnly = official && (isNew || session?.required_tee_shots === 4);
-  fields.requiredTeeShots.min = official ? '4' : '0';
-  fields.requiredTeeShots.max = official ? '4' : Math.floor((end - start + 1) / largestSquad);
+  fields.requiredTeeShots.min = official ? Math.min(4,session?.required_tee_shots ?? 4) : '0';
+  fields.requiredTeeShots.max = official ? Math.max(4,session?.required_tee_shots ?? 4) : Math.floor((end - start + 1) / largestSquad);
   fields.requiredTeeShots.value = session?.required_tee_shots ?? (isNew ? (official ? '4' : fields.requiredTeeShots.defaultValue) : '');
   document.querySelector('#texasScrambleHoleRange').textContent = session || isNew ? `Holes ${start}–${end}.` : 'Hole range unavailable.';
   populateScrambleCourseChoices(session?.course_id, session?.tee_id);
@@ -992,6 +1063,7 @@ function renderMemberships() {
               handicap_index: Number(saved.handicap_index),
               handicap_needs_entry: false,
             };
+            legacyRoundSetup.indexChanged(tournamentId, membership.user_id, membership.profiles.handicap_index);
             handicapInput.value = membership.profiles.handicap_index.toFixed(1);
             handicapInput.dataset.dirty = 'false';
             setMessage(membershipMessage, `${name.textContent}'s handicap is now ${handicapInput.value}.`);
@@ -1119,6 +1191,7 @@ async function refreshMembershipRoster() {
     adminData.tournaments = freshData.tournaments;
     adminData.memberships = freshData.memberships;
     syncScorecardAccess();
+    renderMatchPlanAccess();
     refreshSegmentPlayerOptions();
     renderMemberships();
     setMessage(membershipMessage, 'Membership requests refreshed.');
@@ -1336,7 +1409,11 @@ function populateResultMatchChoices() {
 function populateAdminChoices() {
   const planTournamentId = activeTournamentId();
   const tournamentSelects = ['#matchTournament', '#ruleTournament', '#commentaryTournament'].map(selector => document.querySelector(selector));
-  for (const select of tournamentSelects) select.replaceChildren(...adminData.tournaments.map(tournament => new Option(`${tournament.name} · ${tournament.edition_year}`, tournament.id)));
+  for (const select of tournamentSelects) {
+    const choices = select === matchPlanForm.elements.tournamentId
+      ? adminData.tournaments.filter(t => canAdministerMatch({tournament_id:t.id})) : adminData.tournaments;
+    select.replaceChildren(...choices.map(tournament => new Option(`${tournament.name} · ${tournament.edition_year}`, tournament.id)));
+  }
   if (planTournamentId) matchPlanForm.elements.tournamentId.value = planTournamentId;
   if (!matchPlanSaving && !matchPlanNeedsReload) {
     populateMatchPlanOptions(matchPlanExisting.value);
@@ -1694,10 +1771,37 @@ courseForm.addEventListener('submit', async event => {
   } catch (error) { setMessage(courseMessage, error.message, true); }
 });
 
-document.querySelector('#addSegment').addEventListener('click', () => { addSegment(); renderMatchPlanAccess(); });
-matchPlanExisting.addEventListener('change', openMatchPlan);
-document.querySelector('#matchTournament').addEventListener('change', () => {
-  const keepNewDetails = !editingMatch && !matchPlanExisting.value;
+document.querySelector('#addSegment').addEventListener('click', () => { planDirty = structureEdited = true; addSegment(); renderMatchPlanAccess(); });
+document.querySelector('#matchSetupTee').addEventListener('click', ({currentTarget}) => {
+  if (currentTarget.disabled || currentTarget.hidden) return;
+  sideSetupRequested = !sideSetupRequested;
+  planDirty = true;
+  renderMatchPlanAccess();
+});
+matchPlanForm.addEventListener('input', ({target}) => {
+  if (target === matchPlanExisting || target === matchPlanForm.elements.tournamentId) return;
+  planDirty = true;
+  if (target !== matchPlanForm.elements.matchName) structureEdited = true;
+});
+matchPlanForm.addEventListener('change', ({target}) => {
+  if (target.matches('#matchCourse, [name=format], [name=entryMode]')) renderMatchPlanAccess();
+});
+matchPlanForm.elements.startsAt.addEventListener('input', renderMatchPlanAccess);
+function allowPlanSwitch(picker, previous) {
+  if (picker.value === previous) return false;
+  if (matchPlanSaving || matchPlanNeedsReload || planDirty && (isCup2027(openedPlanEdition) || isCup2027(planTournament()))
+    && !confirm('Discard the unsaved changes to this match plan?')) {
+    picker.value = previous;
+    return false;
+  }
+  return true;
+}
+matchPlanExisting.addEventListener('change', () => {
+  if (allowPlanSwitch(matchPlanExisting, editingMatch?.id ?? '')) openMatchPlan();
+});
+matchPlanForm.elements.tournamentId.addEventListener('change', ({currentTarget}) => {
+  if (!allowPlanSwitch(currentTarget, openedPlanEdition?.id ?? '')) return;
+  const keepNewDetails = !editingMatch && !matchPlanExisting.value && !isCup2027(openedPlanEdition) && !isCup2027(planTournament());
   populateMatchPlanOptions();
   openMatchPlan({ keepNewDetails });
 });
@@ -1705,7 +1809,8 @@ document.querySelector('#matchTournament').addEventListener('change', () => {
 function editableMatchPlanPayload() {
   const fields = matchPlanForm.elements;
   const segments = collectSegments();
-  const cupError = editingCupPlan() && cupNineError(segments);
+  const nativeSegments = rpcSegments(segments);
+  const cupError = newCupPlanEntryError(planTournament(), editingMatch, nativeSegments) || (editingCupPlan() || sideSetupRequested) && cupNineError(segments);
   if (cupError) throw new Error(cupError);
   const errors = validateSegments(segments, singleNineBounds(planTournament(), segments));
   if (errors.length) throw new Error(errors[0]);
@@ -1715,7 +1820,7 @@ function editableMatchPlanPayload() {
     starts_at: editingMatch && startsAt === easternDateTimeInput(editingMatch.starts_at)
       ? editingMatch.starts_at : (startsAt ? easternDateTimeToIso(startsAt) : null),
     course_id: fields.courseId.value || null, tournament_id: activeTournamentId(), status: editingMatch?.status ?? 'scheduled',
-  }, segments: rpcSegments(segments) };
+  }, segments: nativeSegments };
 }
 
 matchPlanForm.addEventListener('submit', async event => {
@@ -1723,17 +1828,31 @@ matchPlanForm.addEventListener('submit', async event => {
   if (matchPlanSaving || matchPlanNeedsReload) return;
   matchPlanSaving = true;
   renderMatchPlanAccess();
+  let renameBound = false;
+  let awaitingCupReceipt = false;
   try {
     const fields = matchPlanForm.elements;
     const tournamentId = activeTournamentId();
     const readOnlyReason = matchPlanReadOnlyReason();
     if (readOnlyReason) throw new Error(readOnlyReason);
-    if (matchPlanExisting.value !== (editingMatch?.id ?? '') || (editingMatch && editingMatch.tournament_id !== tournamentId)) {
+    if (tournamentId !== openedPlanEdition?.id || matchPlanExisting.value !== (editingMatch?.id ?? '') || (editingMatch && editingMatch.tournament_id !== tournamentId)) {
       throw new Error('Select the match plan again before saving.');
     }
-    const payload = nameOnlyAtOpen ? renameMatchPlanPayload(editingMatch, fields.matchName.value) : editableMatchPlanPayload();
+    const renameOnly = nameOnlyAtOpen || isCup2027(openedPlanEdition) && editingMatch && !sideSetupRequested && !structureEdited;
+    renameBound = Boolean(renameOnly && isCup2027(openedPlanEdition) && editingMatch?.cup_tee_id);
+    const payload = renameBound
+      ? { match: { intent: 'rename', id: editingMatch.id, tournament_id: tournamentId, name: fields.matchName.value.trim() }, segments: [] }
+      : renameOnly ? renameMatchPlanPayload(editingMatch, fields.matchName.value) : editableMatchPlanPayload();
+    if (renameBound) awaitingCupReceipt = true;
+    else if (needsCupTee(payload.segments)) {
+      if (!individualCupNines(payload.segments)) throw new Error('Side scoring requires individual gross scores on every Singles or Best Ball nine.');
+      payload.cupTeeId = cupPlanTee.checkedId(tournamentId, payload.match.course_id, playingDate());
+      if (sideSetupRequested) payload.match.enable_side_scoring = true;
+      awaitingCupReceipt = true;
+    } else if (!globalAdministrator) throw new Error('Saving the original scoring mode requires a global administrator.');
     setMessage(matchPlanMessage, 'Saving…');
     const savedId = await saveMatchPlan(payload);
+    awaitingCupReceipt = false;
     // The write has committed. A failed readback must never leave an insert-ready form behind.
     matchPlanNeedsReload = true;
     if (!savedId || (editingMatch && savedId !== editingMatch.id)) throw new Error('The server did not return the expected match ID.');
@@ -1743,14 +1862,25 @@ matchPlanForm.addEventListener('submit', async event => {
     }
     const refreshed = await loadTournamentMatchPlans(tournamentId);
     adminData.matches = [...adminData.matches.filter(match => match.tournament_id !== tournamentId), ...refreshed];
-    if (!tournamentMatchPlans().some(match => match.id === savedId)) throw new Error('The saved match is not in the refreshed plans.');
+    const saved = tournamentMatchPlans().find(match => match.id === savedId);
+    if (!saved) throw new Error('The saved match is not in the refreshed plans.');
+    if (renameBound) {
+      if (saved.name !== payload.match.name || !saved.course_id || !saved.cup_tee_id) throw new Error('The refreshed name or scorecard binding does not match.');
+    } else if (isCup2027(planTournament()) && ((saved.cup_tee_id ?? null) !== (payload.cupTeeId ?? null)
+      || payload.cupTeeId && saved.course_id !== payload.match.course_id)) throw new Error('The saved course and tee do not match this plan. Reload before editing.');
     populateMatchPlanOptions(savedId);
     openMatchPlan();
     populateResultMatchChoices();
     matchPlanNeedsReload = false;
     setMessage(matchPlanMessage, 'Match plan saved.');
   } catch (error) {
-    setMessage(matchPlanMessage, matchPlanNeedsReload ? `Match plan saved, but it could not be reloaded: ${error.message}` : error.message, true);
+    const uncertain = awaitingCupReceipt && !/^(P000[12]|42501|22[0-9A-Z]{3}|23[0-9A-Z]{3})$/.test(error?.code ?? '');
+    if (uncertain) matchPlanNeedsReload = true;
+    if (renameBound && matchPlanNeedsReload) {
+      setMessage(matchPlanMessage, `The rename could not be verified. Reload and reopen the match plan. ${error.message}`, true);
+    } else if (uncertain) {
+      setMessage(matchPlanMessage, 'The match plan may have saved. Reload and check the match list before trying again.', true);
+    } else setMessage(matchPlanMessage, matchPlanNeedsReload ? `Match plan saved, but it could not be reloaded: ${error.message}` : error.message, true);
   } finally {
     matchPlanSaving = false;
     renderMatchPlanAccess();
@@ -1759,7 +1889,7 @@ matchPlanForm.addEventListener('submit', async event => {
 
 texasScrambleCourse.addEventListener('change', () => populateTexasScrambleTees('', {suggest:true}));
 texasScrambleForm.elements.startsAt.addEventListener('input', () => {
-  if (uses2027TexasRules(adminData?.tournaments.find(t => t.id === texasScrambleTournament.value))) populateTexasScrambleTees(texasScrambleTee.value);
+  if (isCup2027(adminData?.tournaments.find(t => t.id === texasScrambleTournament.value))) populateTexasScrambleTees(texasScrambleTee.value);
 });
 texasScrambleForm.addEventListener('input', ({ target }) => {
   if (target !== texasScrambleTournament && target !== texasScrambleSavedSession) scrambleDraftDirty = true;
@@ -1771,16 +1901,26 @@ texasScrambleForm.addEventListener('submit', async event => {
   if (savingTexasScramble) return;
   const tournamentId = texasScrambleTournament.value;
   const session = selectedScrambleSession();
-  let savedId;
+  let savedId, venueRequest;
   try {
     const reason = texasScrambleLock();
     if (reason) throw new Error(reason);
     const plan = collectTexasScramblePlan(tournamentId, session);
+    const official = isCup2027(adminData.tournaments.find(t => t.id === tournamentId));
+    const firstVenue = official && isFirstVenueOnly(session, plan);
+    if (official && !firstVenue && plan.session.required_tee_shots !== 4) throw new Error('A rebuilt Cup lineup requires four drives per player. To keep the saved drive rule, change only its first course and tee.');
     savingTexasScramble = true;
     syncTexasScrambleControls();
     setMessage(texasScrambleMessage, 'Saving…');
-    savedId = await saveTexasScramblePlan(plan);
+    const matchesVenue = s => s?.id === session.id && s.tournament_id === tournamentId && s.status === 'live'
+      && s.course_id === plan.session.course_id && s.tee_id === plan.session.tee_id && s.required_tee_shots === plan.session.required_tee_shots;
+    if (firstVenue) {
+      venueRequest = {tournamentId,sessionId:session.id,expectedUpdatedAt:scrambleDraftVersion,courseId:plan.session.course_id,teeId:plan.session.tee_id};
+      if (!matchesVenue(await setCupTexasVenue(venueRequest))) throw new Error('Unexpected venue receipt.');
+      savedId = session.id;
+    } else savedId = await saveTexasScramblePlan(plan);
     await reloadTexasScrambleData();
+    if (firstVenue && !matchesVenue(adminData.scrambleSessions.find(s => s.id === savedId))) throw new Error('The saved venue could not be verified.');
     populateTexasScramblePlanner({ tournamentId, sessionId: savedId });
     populateResultMatchChoices();
     setMessage(texasScrambleMessage, `Texas Scramble plan saved. ${texasScrambleLock() || 'Players will see their assigned squad in Play.'}`);
@@ -1788,6 +1928,11 @@ texasScrambleForm.addEventListener('submit', async event => {
     if (savedId) {
       holdUnverifiedScramble(savedId);
       setMessage(texasScrambleMessage, `Texas Scramble plan saved, but readback failed. Reload the page before editing: ${error.message}`, true);
+      return;
+    }
+    if (venueRequest) {
+      holdUnverifiedScramble(session.id);
+      setMessage(texasScrambleMessage, 'The venue change could not be confirmed. Reload and check the lineup before trying again.', true);
       return;
     }
     if (savingTexasScramble && session) {

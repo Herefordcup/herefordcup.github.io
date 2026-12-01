@@ -16,7 +16,7 @@ export async function readCompetitionSummary(client, tournamentId) {
 
 const features = new Map([
   ['draft', () => import('./captain-draft.js?v=weekend-flow-1')],
-  ['pairs', () => import('./pair-scramble.js?v=cup-rules-2027-1')],
+  ['pairs', () => import('./pair-scramble.js?v=cup-play-1')],
   ['skills', () => import('./skills-contests.js?v=cup-rules-2027-1')],
   ['friday', () => import('./friday-tee-sheet.js?v=cup-rules-2027-1')],
   ['attention', () => import('./organizer-attention.js?v=weekend-flow-1')],

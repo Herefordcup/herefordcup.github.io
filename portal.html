@@ -14,6 +14,7 @@
   <link rel="stylesheet" href="competition-tools.css?v=competition-2027-1">
   <link rel="stylesheet" href="draft-board.css?v=weekend-flow-1">
   <link rel="stylesheet" href="weekend-next.css?v=weekend-flow-1">
+  <link rel="stylesheet" href="cup-matchups.css?v=cup-play-1">
 </head>
 <body class="portal-body">
   <div class="top-rule"></div>
@@ -135,9 +136,22 @@
       </section>
 
       <section class="member-view" id="scoreView" data-view="score" hidden>
-        <div class="view-heading"><p class="eyebrow">SCORE A ROUND</p><h2>Player scorecard</h2></div>
+        <div id="cupPlay" hidden>
+          <section id="cupMatchups" aria-labelledby="cupMatchupsTitle">
+            <div class="view-heading"><p class="eyebrow">TOURNAMENT PLAY</p><h2 id="cupMatchupsTitle">Your matchups</h2></div>
+            <ul data-cup-list></ul>
+            <p role="status" data-cup-list-status></p>
+          </section>
+          <section data-cup-card hidden>
+            <button type="button" class="text-button" data-cup-back>Back to matchups</button>
+            <h2 data-cup-title></h2><p data-cup-label></p>
+            <div data-cup-body></div>
+          </section>
+          <p role="status" data-cup-shell-status></p>
+        </div>
+        <div class="view-heading" id="legacyPlayTitle"><p class="eyebrow">SCORE A ROUND</p><h2>Player scorecard</h2></div>
         <details class="member-card competition-disclosure" data-competition-member="pairs"><summary><strong>2v2 Scramble</strong><small>Pair scorecards and printable stroke sheets</small></summary><div class="competition-tool" data-competition-slot="pairs"></div></details>
-        <div class="portal-grid">
+        <div class="portal-grid" id="roundWorkspace">
           <aside class="round-setup">
             <div class="panel-heading"><span>01</span><div><small>ROUND SETUP</small><h2>Course & match</h2></div></div>
             <label>Course<select id="courseSelect"><option value="">Select a course</option></select></label>
@@ -169,6 +183,11 @@
 
       <section class="member-view" id="cupView" data-view="cup" hidden>
         <div class="view-heading"><p class="eyebrow">MATCH CENTER</p><h2>Cup matches</h2></div>
+        <section class="member-card home-cup-card" id="cupStandings" aria-labelledby="cupStandingsTitle" hidden>
+          <div class="section-kicker" id="cupStandingsTitle">Cup score</div>
+          <div class="cup-score-preview" id="cupStandingsScore"><span>Blue</span><strong>—</strong><b aria-hidden="true">—</b><span>White</span><strong>—</strong></div>
+          <span id="cupStandingsStatus" role="status"></span>
+        </section>
         <details class="member-card competition-disclosure" name="cup-competition" data-competition-member="draft"><summary><strong>Captain draft</strong><small>Available players, picks and teams</small></summary><div class="competition-tool" data-competition-slot="draft"></div></details>
         <details class="member-card competition-disclosure" name="cup-competition" data-competition-member="skills"><summary><strong>Skills contests</strong><small>Long drive and Cradle results</small></summary><div class="competition-tool" data-competition-slot="skills"></div></details>
         <div class="member-card" id="cupMatchList"><p class="empty-panel">Pairings will appear after the administrator publishes them.</p></div>
@@ -224,6 +243,6 @@
     </form>
   </dialog>
 
-  <script type="module" src="src/portal.js?v=cup-rules-2027-1"></script>
+  <script type="module" src="src/portal.js?v=cup-play-1"></script>
 </body>
 </html>

@@ -95,6 +95,46 @@ test('2027 organizer sets four drives on a new Texas card and cannot choose a Bl
   await page.selectOption('#texasScrambleCourse',venue.id);assert.ok((await choices()).includes('Blue'));assert.deepEqual(writes,[]);
 });
 
+test('2027 Texas setup requires the organizer to choose the course and tee before assigning a playable card', async t => {
+  const data=sampleData(); data.tournaments.find(t=>t.id==='cup').slug='hereford-cup-2027';
+  const venue=data.courses[0]; venue.tees=[{...venue.tees[0],name:'White'}];
+  const writes=[], page=await openPlanner(t,data,{saveTexasScramblePlan:plan=>{writes.push(plan);throw new Error('Configured lineup received by test transport.');}});
+  await page.selectOption('#texasScrambleTournament','cup');
+  const course=page.locator('#texasScrambleCourse'), tee=page.locator('#texasScrambleTee');
+  assert.equal(await course.evaluate(el=>el.required),true,'the organizer cannot hand course selection to the golfer');
+  assert.equal(await tee.evaluate(el=>el.required),true,'the organizer owns tee selection');
+  assert.doesNotMatch(await page.locator(form).innerText(),/first squad member to choose|players select (course|tee)/i);
+  await page.fill(`${form} [name=sessionLabel]`,'Friday morning'); await page.fill(`${form} [name=startsAt]`,'2027-03-19T08:12');
+  for(const [i,squad] of (await page.locator(cards).all()).entries()) {
+    const side=i<2?'b':'w';
+    for (const [j,slot] of (await squad.locator('[data-scramble-player]').all()).entries()) await slot.selectOption(side+((i%2)*4+j+1));
+  }
+  // The submit boundary must refuse it too, not just rely on HTML required fields.
+  const submit=()=>page.locator(form).evaluate(el=>el.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})));
+  const missing=page.getByText('Choose the course and tee here before saving the Cup lineup.',{exact:true});
+  await submit();await missing.waitFor();assert.deepEqual(writes,[],'no unconfigured Cup match created');
+  await course.selectOption(venue.id);await tee.selectOption('');await submit();await missing.waitFor();assert.deepEqual(writes,[]);
+  await tee.selectOption(venue.tees[0].id);await submit();
+  await page.getByText('Configured lineup received by test transport.',{exact:true}).waitFor();
+  assert.equal(writes.length,1);assert.deepEqual([writes[0].session.course_id,writes[0].session.tee_id],[venue.id,venue.tees[0].id]);
+  await page.selectOption('#texasScrambleTournament','other');
+  assert.equal(await course.evaluate(el=>el.required),false,'unrelated tournaments keep their existing workflow');
+});
+
+test('saving only the venue of an older Cup Texas lineup does not replace its squads or three-drive rule', async t => {
+  const data=sampleData(), s=data.scrambleSessions[0];data.tournaments[1].slug='hereford-cup-2027';
+  Object.assign(s,{course_id:null,tee_id:null,status:'scheduled',required_tee_shots:3,updated_at:'2026-07-14T20:01:14.123456+00:00',start_hole:1,end_hole:18});
+  data.courses[0].tees[0].name='White';const bindings=[],replans=[];
+  const page=await openPlanner(t,data,{setCupTexasVenue:async args=>{bindings.push(args);Object.assign(s,{course_id:args.courseId,tee_id:args.teeId,status:'live'});return s;},
+    saveTexasScramblePlan:async args=>{replans.push(args);return s.id;}});
+  await page.selectOption('#texasScrambleTournament','cup');await page.selectOption(saved,s.id);
+  await page.selectOption('#texasScrambleCourse',data.courses[0].id);await page.selectOption('#texasScrambleTee','tee');
+  assert.deepEqual(bindings,[]);await page.click(`${form} button[type=submit]`);
+  await page.waitForFunction(()=>/saved|set for/i.test(document.querySelector('#texasScrambleMessage').textContent),null,{timeout:3500});
+  assert.deepEqual(bindings,[{tournamentId:'cup',sessionId:s.id,expectedUpdatedAt:s.updated_at,courseId:'links',teeId:'tee'}]);
+  assert.deepEqual(replans,[]);assert.equal(await page.inputValue(`${form} [name=requiredTeeShots]`),'3');
+});
+
 test('a 2027 native Texas card with no rated White tee offers no substitute and says what is missing', async t => {
   const data = sampleData(), venue = data.courses[0];data.tournaments[1].slug='hereford-cup-2027';
   venue.name='Pinehurst No. 3';venue.tees=[{...venue.tees[0],name:'White',rating:null}, {...venue.tees[0],id:'gold',name:'Gold'}];

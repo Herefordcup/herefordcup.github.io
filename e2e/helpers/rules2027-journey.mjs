@@ -2,6 +2,7 @@ import { expect } from '@playwright/test';
 import { isDeepStrictEqual as same } from 'node:util';
 import { assertDisposableSupabaseUrl } from '../../scripts/e2e/safety.mjs';
 import { publishFromEditor } from './friday-handoff.mjs';
+import { CupMatchupCard } from './cup-matchups-journey.mjs';
 import { verifyPublicSkillsAwards } from './competition-journey.mjs';
 import { cradleAwards, draftFour, fact, finishFriday, noAwardLongDrive, playSingles, verifyArchiveSources } from './rules2027-ledger.mjs';
 
@@ -60,20 +61,28 @@ async function submitAndRead(page,name,action) {
   return reply.request().postDataJSON();
 }
 
-async function postPlayerCard(page,i,match,scores,tee,userId) {
+async function postPlayerCard(page,i,match,scores,tee,userId,edition) {
   await page.bringToFront();
-  await page.goto('/portal.html'); // The planner just created this real assignment.
-  await button(page.getByRole('navigation',{name:'Member portal'}),'Play').click();
-  await page.locator('#matchSelect').selectOption(match);
-  const tees=page.locator('#teeSelect');
-  if(await tees.inputValue()!==tee) await tees.selectOption(tee);
-  const card=page.locator('#scorecard');
-  await wait('this player has exactly the assigned, unsubmitted holes',async()=>await card.isVisible() && await card.locator('input:not([readonly])').count()===scores.length);
-  for(const h of scores) await card.getByLabel(`Hole ${h.hole_number} gross score`,{exact:true}).fill(String(h.gross_score));
-  fact((await signedIn(page).rows('rounds','id',{match_id:match,user_id:userId})).length===0,'editing the unsent card did not persist a round or scores');
-  await page.locator('#saveRound').click();
-  await has(page.locator('#saveMessage'),i===2 ? 'Scores saved. Match complete.' : 'Scores saved. Submitted holes are now locked');
-  await wait('all submitted holes are locked on the player card',async()=> await card.locator('input[readonly]').count()===scores.length);
+  const card=new CupMatchupCard(page,{edition,match,tee,actor:userId});
+  await card.enterPlay();
+  await wait('assigned Singles matchup is an explicit choice',()=>card.choice.isVisible());
+  fact(!await card.card.count() && !await card.view.locator('#matchSelect:visible,#teeSelect:visible,#saveRound:visible').count(),
+    'canonical Singles does not ask the player to choose or configure the course or tee');
+  await card.open();
+  const playable=await card.hole.locator('option').evaluateAll(nodes=>nodes.map(n=>Number(n.value)).filter(h=>h>0));
+  fact(same(playable,scores.map(h=>h.hole_number)), 'this Singles player has exactly their assigned holes');
+  const reader=signedIn(page), gross=h=>[{user_id:userId,gross_score:h.gross_score}];
+  for(const [j,h] of scores.entries()) {
+    const draft=await card.draft(h.hole_number,gross(h));
+    if(!j) fact(!(await reader.rows('rounds','id',{match_id:match,user_id:userId})).length,'editing the unsent card did not persist a round or scores');
+    await card.saveDraft(draft,i===2 && j===scores.length-1);
+    // The final save may retire the matchup from Play. Check its locked native readback below.
+    if(i!==2 || j<scores.length-1) await card.locked(h.hole_number,gross(h));
+  }
+  const result=await reader.rpc('get_cup_side_card',{p_tournament_id:edition,p_match_id:match});
+  const posted=result.segments.flatMap(s=>s.scores).filter(h=>h.user_id===userId).sort((a,b)=>a.hole_number-b.hole_number);
+  fact(result.actor_id===userId && result.match_id===match && (result.match_status==='final')===(i===2) &&
+    same(posted.map(({hole_number,gross_score})=>({hole_number,gross_score})),scores), 'each Singles gross survived its own submission, and only the last assigned save settled both nines');
 }
 
 async function correctFront(page,edition,match,original,reason) {
@@ -215,7 +224,7 @@ export async function play2027Rules(f,p) {
     const places=await cradleAwards(ctx,target,[1,0.5,0.5],decision=>confirmCradle(p.organizer,golfers[3],decision));
     phase='canonical Singles and correction';
     const singles=await playSingles(ctx,target,f.course.id,f.tee.id,{target:true,
-      score:(i,match,scores)=>postPlayerCard(pages[i],i,match,scores,f.tee.id,f.players[i].id),
+      score:(i,match,scores)=>postPlayerCard(pages[i],i,match,scores,f.tee.id,f.players[i].id,target),
       correct:async(match,original,reason)=>{await verifyPublicScore(p.public,f.tournament,'tied');await correctFront(p.organizer,target,match,original,reason);}});
     phase='same-year control';
     await draftFour(ctx,control);

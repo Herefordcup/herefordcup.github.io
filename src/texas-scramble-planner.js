@@ -11,6 +11,19 @@ export function scrambleLocalStart(instant) {
 
 const beforeFinal = status => status === 'scheduled' || status === 'live';
 
+// Binding a first venue preserves match, segment and squad IDs. Only take
+// this path if all other submitted settings match the original stored lineup.
+export function isFirstVenueOnly(saved, {session, squads}) {
+  if (!saved || saved.id !== session.id || saved.tournament_id !== session.tournament_id || saved.course_id || saved.tee_id
+      || !session.course_id || !session.tee_id || !Array.isArray(saved.texas_scramble_squads)) return false;
+  if (!['name','session_label','starts_at','start_hole','end_hole','required_tee_shots'].every(k => session[k] === saved[k])) return false;
+  return squads.length === saved.texas_scramble_squads.length && squads.every(s => {
+    const old = saved.texas_scramble_squads.find(q => q.side === s.side && q.squad_number === s.squad_number);
+    return old?.label === s.label && old.squad_size === s.player_ids.length
+      && s.player_ids.every((id,i) => old.texas_scramble_squad_players.some(p => p.playing_order === i + 1 && p.user_id === id));
+  });
+}
+
 // Selecting a tee sets the whole tree to live. Look for evidence of play instead.
 // The RPC repeats the authoritative checks under lock; this snapshot is for the UI.
 export function scrambleLockReason(data, tournamentId, sessionId) {

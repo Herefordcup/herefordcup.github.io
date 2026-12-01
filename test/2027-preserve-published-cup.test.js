@@ -64,4 +64,16 @@ test('upgrading a published 048 Pinehurst Cup preserves its actual scorecards, o
     assert.deepEqual(await archive(),original,'replaying a recorded trip returns the original edition');
     assert.deepEqual(await snapshot(db,columns),before,'replay is read-only');
   }
+  // The next release introduces side entry, not a transfer of an old player's
+  // scores to a new reporter or an invitation to assign a tee to archived play.
+  const next=(await readdir(migrationDir)).filter(n=>/^(053|054|055|056)_.*\.sql$/.test(n)).sort();
+  assert.deepEqual(next.map(n=>n.slice(0,3)),['053','054','055','056'],'exercise the matchup-only release against the stored Cup');
+  for(let n=0;n<2;n++) {
+    for(const file of next) await db.exec(await readFile(new URL(file,migrationDir),'utf8'));
+    assert.deepEqual(await snapshot(db,columns),before,'matchup-only play preserves the old competition and every saved score');
+    assert.deepEqual((await db.query('select id from public.matches where cup_tee_id is not null')).rows,[]);
+    assert.deepEqual((await db.query('select id from public.match_segments where match_stroke_cap is not null')).rows,[]);
+    assert.deepEqual(await archive(),original,'an already published archive must not change to reflect new score entry');
+    assert.deepEqual(await snapshot(db,columns),before);
+  }
 });

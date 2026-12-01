@@ -31,12 +31,21 @@
 <label>Session<input name="session" required placeholder="Friday morning"></label>
 <label>Start time (Eastern)<input name="startsAt" type="datetime-local" required></label>
 <label>Course<select name="courseId" id="matchCourse"><option value="">Course TBA</option></select></label>
+<label hidden>Match tee<select name="cupTeeId" id="matchTee" aria-describedby="matchTeeHelp" disabled></select></label>
 </div>
+<p id="matchTeeHelp" class="auth-note" role="status" hidden></p>
+<div id="matchLegacySetup" hidden><p id="matchLegacyHelp" class="auth-note">This match keeps its original score entry unless you set up side scoring and save.</p><button id="matchSetupTee" type="button" class="button" aria-describedby="matchLegacyHelp">Set up side scoring</button></div>
 <p id="matchPlanState" role="status"></p>
 <div class="admin-section-title"><div><p class="eyebrow">HOLE-RANGE SEGMENTS</p><h2>Change format or pairings at any boundary</h2></div><button class="button" id="addSegment" type="button">Add segment</button></div>
 <div id="segmentRows" class="segment-rows"></div>
 <div class="save-row"><span id="matchPlanMessage" role="status"></span><button class="button button-primary" type="submit">Save match plan</button></div>
 </form>
+<div id="legacyRoundSetup" hidden>
+  <fieldset hidden><legend>Missing individual rounds</legend><p data-missing></p>
+    <label>Tee for missing rounds<select></select></label>
+    <button class="button" type="button" disabled>Finish tee setup</button>
+  </fieldset><p role="status" tabindex="-1"></p>
+</div>
 </section>
 <section class="admin-panel texas-scramble-planner">
 <div class="dashboard-head"><div><p class="eyebrow">TEXAS SCRAMBLE</p><h1>Plan shared squad scorecards</h1><p>Choose a saved lineup to edit before play starts, or start a new one with Blue A, Blue B, White A, and White B. Each squad shares one net scorecard and records whose tee shot was selected on every hole.</p></div></div>
@@ -51,7 +60,7 @@
 <label>Course<select name="courseId" id="texasScrambleCourse"><option value="">Players select course</option></select></label>
 <label>Tee<select name="teeId" id="texasScrambleTee" disabled><option value="">Players select tee</option></select></label>
 </div>
-<p class="auth-note"><strong id="texasScrambleHoleRange">Holes 1–18.</strong> If course and tee are left open, the first squad member to choose them locks that selection for every squad.</p>
+<p class="auth-note"><strong id="texasScrambleHoleRange">Holes 1–18.</strong> <span id="texasVenueHelp">Choose the course and tee for this lineup.</span></p>
 <div id="texasScrambleSquads" class="scramble-squad-grid"></div>
 <div class="save-row"><span id="texasScrambleMessage" role="status"></span><button class="button button-primary" type="submit">Save Texas Scramble plan</button></div>
 </form>
@@ -78,4 +87,4 @@
 <section class="admin-panel"><div class="dashboard-head"><div><p class="eyebrow">COURSE MANAGEMENT</p><h1>Add a course and tee</h1></div></div><form id="courseForm"><div class="admin-fields"><label>Course name<input name="courseName" required placeholder="Example Golf Club"></label><label>Location<input name="location" placeholder="City, State"></label><label>Tee name<input name="teeName" required placeholder="Blue"></label><label>Course rating<input name="rating" type="number" step="0.1" min="50" max="90" placeholder="Rating pending"></label><label>Slope<input name="slope" type="number" min="55" max="155" placeholder="Rating pending"></label><label>Total par<input name="par" required type="number" min="54" max="90" value="72"></label><label>Total yardage<input name="yardage" type="number" min="3000" max="9000"></label></div><div class="panel-heading admin-holes-heading"><span>18</span><div><small>TEE DETAILS</small><h2>Hole information</h2></div></div><div class="admin-hole-grid" id="adminHoles"></div><div class="save-row"><span id="adminMessage"></span><button class="button button-primary" type="submit">Save course and tee</button></div></form></section>
 </div>
 </main>
-<template id="segmentTemplate"><fieldset class="segment-card"><div class="segment-head"><strong>Segment</strong><button type="button" class="remove-segment">Remove</button></div><div class="segment-fields"><label>Start hole<input name="startHole" type="number" min="1" max="18" required></label><label>End hole<input name="endHole" type="number" min="1" max="18" required></label><label>Format<select name="format"><option value="singles">Singles</option><option value="fourball">Four-Ball</option><option value="foursomes">Foursomes</option></select></label><label>Scoring<select name="scoringMode"><option value="gross">Gross</option><option value="net">Net</option></select></label><label>Entry method<select name="entryMode"><option value="individual_scores">Full player scores</option><option value="hole_outcomes">Hole winner entry</option></select></label><label>Handicap allowance %<input name="handicapAllowance" type="number" min="0" max="100" step="0.01" value="100"></label><label>Point value<input name="pointValue" type="number" min="0.25" max="9" step="0.25" value="0.5"></label></div><div class="segment-player-grid"></div></fieldset></template><script type="module" src="src/admin.js?v=cup-rules-2027-1"></script></body></html>
+<template id="segmentTemplate"><fieldset class="segment-card"><div class="segment-head"><strong>Segment</strong><button type="button" class="remove-segment">Remove</button></div><div class="segment-fields"><label>Start hole<input name="startHole" type="number" min="1" max="18" required></label><label>End hole<input name="endHole" type="number" min="1" max="18" required></label><label>Format<select name="format"><option value="singles">Singles</option><option value="fourball">Four-Ball</option><option value="foursomes">Foursomes</option></select></label><label>Scoring<select name="scoringMode"><option value="gross">Gross</option><option value="net">Net</option></select></label><label>Entry method<select name="entryMode"><option value="individual_scores">Full player scores</option><option value="hole_outcomes">Hole winner entry</option></select></label><label>Handicap allowance %<input name="handicapAllowance" type="number" min="0" max="100" step="0.01" value="100"></label><label>Point value<input name="pointValue" type="number" min="0.25" max="9" step="0.25" value="0.5"></label></div><div class="segment-player-grid"></div></fieldset></template><script type="module" src="src/admin.js?v=cup-play-1"></script></body></html>

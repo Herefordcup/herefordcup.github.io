@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { after, before, test } from 'node:test';
 import { chromium, expect } from '@playwright/test';
 import { draftFixture } from './fixtures/captain-draft.mjs';
-import { uuid, edition, golfer, partner, course, draft, at, native, pair, group } from './fixtures/weekend-next.mjs';
+import { uuid, edition, other, golfer, partner, course, draft, at, native, pair, group } from './fixtures/weekend-next.mjs';
 
 const origin = 'http://127.0.0.1';
 const root = new URL('../', import.meta.url);
@@ -13,9 +13,10 @@ before(async () => { browser = await chromium.launch({ channel: 'chrome' }); });
 after(async () => { await browser?.close(); });
 
 function portalData(id, user, role = 'player') {
-  const tournament = { id, edition_year: 2027, name: 'Test Cup', status: 'open' };
+  // Home is shared across editions. Use a distinct slug for the legacy Play cases.
+  const tournament = { id, slug: 'other-cup-2027', edition_year: 2027, name: 'Test Cup', status: 'open' };
   return { tournament, profile: { id: user, display_name: 'Test golfer', role: 'player', handicap_index: 0 },
-    memberships: [{ status: 'active', role, tournaments: tournament }], matches: [], assignments: [], events: [],
+    memberships: [{ user_id:user, tournament_id:id, status:'active', role, tournaments:tournament }], matches: [], assignments: [], events: [],
     players: [], rules: [], segments: [], rounds: [], statistics: [], commentaries: [], courses: [], scrambleSquads: [], holeOutcomes: [] };
 }
 const ok = data => ({ data, error: null });
@@ -23,19 +24,27 @@ const ok = data => ({ data, error: null });
 // Only the authenticated transport is replaced; no outside requests or real accounts.
 async function openHome(t, { data, rpc, read, saveTexas, signedOut = false, width = 390 }) {
   const page = await browser.newPage({ viewport: { width, height: 780 }, timezoneId: 'America/Los_Angeles', serviceWorkers: 'block' });
+  await page.context().setOffline(true);
   t.after(() => page.close());
   page.setDefaultTimeout(7500);
   await page.clock.install({ time: new Date(now) });
   const calls = [], errors = [];
   page.on('pageerror', e => errors.push(e.message));
-  await page.exposeFunction('saveTexas', saveTexas ?? (() => { throw new Error('Navigation must not save a score'); }));
+  await page.exposeFunction('saveTexas', p => {
+    calls.push('submit_texas_scramble_hole');
+    if (!saveTexas) throw new Error('Navigation must not save a score');
+    return saveTexas(p);
+  });
   await page.exposeFunction('rpc', async (name, args) => {
     calls.push(name);
     if (name === 'get_competition_totals') return ok({ blue: 0, white: 0, event_count: 0, pending_count: 0 });
     return rpc(name, args);
   });
   await page.exposeFunction('read', async (table, fields, filters, single) => {
-    if (table === 'tournament_memberships') return ok(data.players);
+    if (table === 'tournament_memberships') {
+      assert.deepEqual(filters,{tournament_id:data.tournament.id,status:'active'});
+      return ok(data.players);
+    }
     if (read) return read(table, fields, filters, single);
     throw new Error(`Unexpected read: ${table}`);
   });
@@ -48,8 +57,9 @@ async function openHome(t, { data, rpc, read, saveTexas, signedOut = false, widt
     if (url.pathname === '/src/supabase.js' && !url.searchParams.has('fixture')) return js(`export * from './supabase.js?fixture';
       const data = ${JSON.stringify(data)};
       export const getCurrentSession = async () => ${signedOut ? 'null' : '({user:{id:window.testUser ?? data.profile.id}})'}, requestTournamentMembership = async () => {},
-        loadPlayerData = async () => data, loadOwnTournamentMemberships = async () => data.memberships, submitTexasScrambleHole = window.saveTexas;
-      export const getSupabase = async () => ({rpc:window.rpc, from(table){
+        loadPlayerData = async () => data, loadOwnTournamentMemberships = async () => data.memberships, submitTexasScrambleHole = window.saveTexas,
+        selectTexasScrambleCourseTee=p=>window.rpc('select_texas_scramble_course_tee',p), saveRound=p=>window.rpc('save_round',p);
+      export const getSupabase = async () => ({rpc:window.rpc, auth:{getSession:async()=>({data:{session:await getCurrentSession()}})}, from(table){
         let fields; const filters = {};
         return {select(f){fields=f;return this},eq(k,v){filters[k]=v;return this},in(k,v){filters[k]=v;return this},contains(k,v){filters[k]=v;return this},
           order(){return this},limit(n){filters.limit=n;return this},maybeSingle(){return window.read(table,fields,filters,true)},
@@ -101,29 +111,70 @@ test('two signed-in Homes follow the real turn; one tap opens the real captain c
   assert.equal((await f.read(white)).version, 2, 'following or opening Home must not pick');
 });
 
-function cardFixture() {
-  const data = portalData(edition, golfer);
+// Home gets counts; Play's list also gets the actor's existing course/tee. Neither gets a scoring ledger.
+function compactAssignment({user_id,team,matches:m},play) {
+  const pick=(row,keys)=>Object.fromEntries(keys.split(' ').map(k=>[k,row[k]??null]));
+  const counted=rows=>[{count:rows?.[0]?.count??rows?.length??0}];
+  const match=pick(m,'id tournament_id name starts_at status format scoring_mode course_id courses');
+  if(play) match.cup_tee_id=m.cup_tee_id??null;
+  match.rounds=m.rounds.filter(r=>!play||r.user_id===user_id).map(r=>({...(play ? pick(r,'user_id course_id tee_id') : {}),scores:counted(r.scores)}));
+  match.match_players=m.match_players.map(p=>pick(p,'user_id team'));
+  match.match_segments=m.match_segments.map(s=>({...pick(s,'status start_hole end_hole format scoring_mode handicap_allowance match_stroke_cap point_value entry_mode'),
+    match_segment_players:s.match_segment_players.map(p=>pick(p,'user_id side profiles')),match_hole_outcomes:counted(s.match_hole_outcomes)}));
+  const squad=m.texas_scramble_squads;
+  match.texas_scramble_squads=squad&&{...pick(squad,'id match_id session_id side status'),
+    texas_scramble_sessions:pick(squad.texas_scramble_sessions,'id tournament_id course_id tee_id status'+(play?' start_hole end_hole':'')),
+    texas_scramble_squad_players:squad.texas_scramble_squad_players.map(p=>pick(p,'squad_id user_id')),
+    texas_scramble_hole_scores:counted(squad.texas_scramble_hole_scores)};
+  return {user_id,team,matches:match};
+}
+
+function cardFixture(tournamentId=edition) {
+  const data = portalData(tournamentId, golfer);
   data.courses=[course];
-  const state={data, draft:{...draft,status:'complete'}, sheet:null,matches:[],pairs:[], fullReads:[]};
+  const state={data, draft:{...draft,tournament_id:tournamentId,status:'complete'}, sheet:null,matches:[],pairs:[], fullReads:[]};
   state.rpc = async (name,args) => {
-    if (name==='get_pair_scramble_cards') { assert.deepEqual(args,{p_tournament_id:edition}); return ok(state.pairCards ?? []); }
-    assert.deepEqual(args,{target_tournament_id:edition});
+    if (name==='get_pair_scramble_cards') { assert.deepEqual(args,{p_tournament_id:tournamentId}); return ok(state.pairCards ?? []); }
+    assert.deepEqual(args,{target_tournament_id:tournamentId});
     if (name==='get_captain_draft') return ok(state.draft);
-    assert.equal(name,'get_friday_tee_sheet'); return ok({ tournament_id:edition,sheet:state.sheet });
+    assert.equal(name,'get_friday_tee_sheet'); return ok({ tournament_id:tournamentId,sheet:state.sheet });
   };
   state.read=(table,fields,filters,single) => {
-    if (table==='pair_scramble_matches') { assert.equal(filters.tournament_id,edition); return ok(state.pairs); }
-    assert.equal(table,'match_players'); assert.equal(filters.user_id,golfer); assert.equal(filters['matches.tournament_id'],edition);
-    if (!single) { assert.doesNotMatch(fields,/gross_score|hole_number|\(\*\)/); return ok(state.matches); }
+    if (table==='pair_scramble_matches') { assert.equal(filters.tournament_id,tournamentId);assert.deepEqual(JSON.parse(filters.roster),[{user_id:golfer}]); return ok(state.pairs); }
+    assert.equal(table,'match_players'); assert.equal(filters.user_id,golfer); assert.equal(filters['matches.tournament_id'],tournamentId);
+    if (!single) {
+      const play=fields.includes('cup_tee_id');assert.equal(filters['matches.rounds.user_id'],play?golfer:undefined);
+      if(play) assert.match(fields,/rounds\(user_id,course_id,tee_id,scores!scores_round_id_fkey\(count\)\)/);
+      assert.doesNotMatch(fields,/gross_score|hole_number|\(\*\)/);
+      return ok(state.matches.map(row=>compactAssignment(row,play)));
+    }
     assert.equal(filters['matches.rounds.user_id'],golfer); state.fullReads.push(filters.match_id);
     const row=structuredClone(state.matches.find(a=>a.matches.id===filters.match_id));
+    if(row) {
+      assert.match(fields,/rounds\(\*,scores!scores_round_id_fkey\(\*\)\)/);
+      row.matches.match_handicaps=row.matches.rounds.map(({match_id,user_id,tee_id,course_handicap})=>({match_id,user_id,tee_id,course_handicap}));
+      row.matches.rounds=row.matches.rounds.filter(r=>r.user_id===golfer);
+    }
     const squad=row?.matches.texas_scramble_squads;
     if (squad) squad.texas_scramble_hole_scores=(state.savedTexas || []).filter(h=>h.squad_id===squad.id);
     return ok(row || null);
   };
   return state;
 }
+function cupFixture() {
+  const state=cardFixture(), data=state.data;
+  data.tournament.slug='hereford-cup-2027';data.memberships[0].team='cardinal';
+  data.players=state.draft.roster.map(p=>({user_id:p.id,team:p.team,status:'active',role:'player',tournament_id:edition,profiles:{display_name:p.name,handicap_index:0}}));
+  return state;
+}
 const visit = (view, name) => view.nav.getByRole('button',{name,exact:true}).click();
+const matchup = (page,id) => page.locator(`#cupMatchups [data-cup-match-id="${id}"]`);
+async function noPlayerSetup(page) {
+  const play=page.locator('#scoreView');
+  await expect(play.locator('#courseSelect:visible,#teeSelect:visible,#holeRangeSelect:visible,#handicapIndex:visible,#matchSelect:visible')).toHaveCount(0);
+  await expect(play).not.toContainText(/standalone|personal round|select a course|choose a tee/i,{useInnerText:true});
+}
+const mutations=view=>view.calls.filter(name=>!name.startsWith('get_')&&name!=='is_tournament_admin');
 const check = page => page.evaluate(()=>window.dispatchEvent(new Event('focus')));
 const openCard = home => home.getByRole('button',{name:'Open scorecard',exact:true});
 
@@ -285,34 +336,106 @@ test('a current playing match opens the actual ordinary card, never an old first
   await expect(page.locator('#scorecard')).toBeHidden(); await expect(page.locator('#matchSelect')).toHaveValue(live.matches.id);
 });
 
-test('2027 assigned players cannot select Blue tees, but a personal round can still use the full catalog', async t => {
-  const state=cardFixture(), tmt=state.data.tournament; tmt.slug='hereford-cup-2027';
-  const venue=structuredClone(course);venue.name='Pinehurst No. 2';
-  venue.tees=['White','Gold','Blue','White / Blue'].map((name,i)=>({...course.tees[0],rating_category:'M',id:uuid(63+i),name}));
-  venue.tees.push({...venue.tees[0],id:uuid(67),rating_category:'F'});
-  const sat=native('ordinary',32,'2027-03-20T14:12:00Z');
-  state.data.courses=[venue];state.data.assignments=[sat];state.data.segments=sat.matches.match_segments;
-  const {page,nav}=await openHome(t,state);await nav.getByRole('button',{name:'Play',exact:true}).click();
-  const select=page.locator('#teeSelect'),options=()=>select.locator('option:not(:disabled)').evaluateAll(rows=>rows.map(o=>o.value));
-  await page.selectOption('#matchSelect',sat.matches.id);assert.deepEqual(await options(),['',uuid(63),uuid(64)]);
-  await page.selectOption('#matchSelect','');await page.selectOption('#courseSelect',venue.id);
-  assert.deepEqual(await options(),['',uuid(63),uuid(64),uuid(65),uuid(66)],'personal play keeps Blue, not the excluded rating category');
-  await select.selectOption(uuid(65));await expect(select).toHaveValue(uuid(65));
+test('opening tournament Play waits for my matchup choice even when I have just one, with no course setup or personal fallback', async t => {
+  const state=cupFixture(), own=native('texas',30,at('12')), unrelated=native('texas',39,at('13'));
+  unrelated.matches.name='Other Blue foursome';
+  const otherPlayers=[90,91,92,93].map(n=>({user_id:uuid(n),side:'cardinal',team:'cardinal',profiles:{display_name:`Other player ${n}`}}));
+  unrelated.matches.match_players=otherPlayers;unrelated.matches.match_segments[0].match_segment_players=otherPlayers;
+  unrelated.matches.texas_scramble_squads.texas_scramble_squad_players=otherPlayers.map(p=>({...p,squad_id:unrelated.matches.texas_scramble_squads.id}));
+  state.data.players.push(...otherPlayers.map(p=>({...p,tournament_id:edition,status:'active',role:'player'})));
+  state.matches=[own];state.data.assignments=[own];state.data.matches=[own.matches,unrelated.matches];state.data.segments=own.matches.match_segments;
+  state.data.scrambleSquads=[{...own.matches.texas_scramble_squads,texas_scramble_hole_scores:[]}];
+  const view=await openHome(t,{...state,width:360}),page=view.page,play=page.locator('#scoreView');
+  await visit(view,'Play');
+  await noPlayerSetup(page);
+  const choices=play.locator('#cupMatchups [data-cup-match-id]');await expect(choices).toHaveCount(1);
+  assert.equal(await choices.getAttribute('data-cup-match-id'),own.matches.id);await expect(choices).toBeVisible();
+  assert.ok(!(await play.innerText()).includes('Other Blue foursome'),'another group must not appear');await expect(page.locator('#teamScorecard')).toBeHidden();
+  await matchup(page,own.matches.id).click();await expect(page.locator('#teamScorecard')).toBeVisible();await noPlayerSetup(page);
+  await play.locator('[data-cup-back]').click();await expect(choices).toBeVisible();await expect(page.locator('#teamScorecard')).toBeHidden();
+  assert.ok(!view.calls.some(n=>/^(submit|save|select_texas|publish|start)_/.test(n)),'opening or leaving my card cannot start play or save a score');
 });
 
-test('2027 Texas first selection requires a White tee but a genuinely saved legacy tee still displays unchanged', async t => {
-  for(const previous of [false,true]) {
-    const state=cardFixture();state.data.tournament.slug='hereford-cup-2027';
+test('a player without a Cup assignment is never offered a blank or personal tournament scorecard', async t => {
+  const state=cupFixture();
+  state.data.rounds=[{id:uuid(98),match_id:null,user_id:golfer,course_id:course.id,tee_id:course.tees[0].id,course_handicap:0,
+    scores:[{id:uuid(99),round_id:uuid(98),user_id:golfer,hole_number:1,gross_score:5}]}];
+  const view=await openHome(t,{...state,width:360}),page=view.page;await visit(view,'Play');
+  const status=page.locator('#cupMatchups').getByRole('status');
+  await expect(status).toBeVisible(); await expect(status).toHaveText('You have no assigned Cup matchups.');
+  await expect(page.locator('#scoreView select:visible,#scoreView input:visible,#scoreView button:visible')).toHaveCount(0);
+  await noPlayerSetup(page); assert.deepEqual(state.fullReads,[]); assert.deepEqual(mutations(view),[]);
+});
+
+test('a 2027 matchup uses only its organizer-set tee; personal Play in another edition keeps the full eligible catalog and standalone scoring', async t => {
+  const state=cupFixture();
+  const venue=structuredClone(course);venue.name='Pinehurst No. 2';
+  const holes=Array.from({length:18},(_,i)=>({hole_number:i+1,stroke_index:i+1,par:4,yardage:350}));
+  venue.tees=['White','Gold','Blue','White / Blue'].map((name,i)=>({...course.tees[0],course_id:venue.id,holes,rating_category:'M',id:uuid(63+i),name}));
+  venue.tees.push({...venue.tees[0],id:uuid(67),rating_category:'F'});
+  const sat=native('ordinary',32,'2027-03-20T14:12:00Z'), match=sat.matches, segment=match.match_segments[0];
+  Object.assign(match,{courses:{name:venue.name},cup_tee_id:uuid(64),scoring_mode:'net'});
+  Object.assign(segment,{end_hole:9,scoring_mode:'net',handicap_allowance:90,match_stroke_cap:1});
+  state.matches=[sat];state.data.courses=[venue];state.data.assignments=[sat];state.data.matches=[match];state.data.segments=[segment];
+  const read=state.rpc;
+  state.rpc=(name,args)=>{
+    if(name!=='get_cup_side_card') return read(name,args);
+    assert.deepEqual(args,{p_tournament_id:edition,p_match_id:match.id});
+    return ok({actor_id:golfer,tournament_id:edition,match_id:match.id,course_id:venue.id,tee_id:match.cup_tee_id,match_status:match.status,
+      segments:[{id:segment.id,start_hole:1,end_hole:9,format:segment.format,status:segment.status,side:'cardinal',differential:0,holes_played:0,scores:[],
+        players:segment.match_segment_players.map(({user_id,side,profiles})=>({user_id,side,name:profiles.display_name}))}]});
+  };
+  const cup=await openHome(t,state), page=cup.page; await visit(cup,'Play');
+  const choice=matchup(page,match.id); await expect(choice).toContainText('Pinehurst No. 2 · Gold tees');
+  await noPlayerSetup(page); assert.deepEqual(state.fullReads,[]); await choice.click();
+  await expect(page.locator('[data-cup-label]')).toContainText('Gold tees'); await noPlayerSetup(page);
+  await expect(page.locator('[data-cup-side-card]').getByRole('spinbutton',{name:'Golfer',exact:true})).toBeVisible();
+  assert.deepEqual(state.fullReads,[match.id]); assert.deepEqual(mutations(cup),[]);
+
+  const personal=cardFixture(other); personal.data.courses=[venue];personal.data.profile.handicap_index=38;
+  const legacy=await openHome(t,personal), p=legacy.page;await visit(legacy,'Play');
+  await expect(p.locator('#cupPlay')).toBeHidden();await expect(p.locator('#matchSelect option:checked')).toHaveText('Standalone gross scorecard');
+  await p.locator('#courseSelect').selectOption(venue.id); const tees=p.locator('#teeSelect');
+  assert.deepEqual(await tees.locator('option:not(:disabled)').evaluateAll(rows=>rows.map(o=>o.value)),['',uuid(63),uuid(64),uuid(65),uuid(66)]);
+  await tees.selectOption(uuid(65));await expect(tees).toHaveValue(uuid(65));
+  await p.getByLabel('Hole 1 gross score',{exact:true}).fill('5');
+  await expect(p.locator('#grossTotal')).toHaveText('5');await expect(p.locator('#netTotal')).toHaveText('5');
+  await expect(p.locator('#scorecard')).not.toContainText(/match: \d+ strokes?/i);assert.deepEqual(mutations(legacy),[]);
+});
+
+test('Texas waits for organizer setup, opens a configured White tee, and preserves a previously scored Blue card', async t => {
+  for(const binding of [null,'White','Blue']) {
+    const state=cupFixture();
     const tx=native('texas',30,at('12')),squad=tx.matches.texas_scramble_squads;
-    const alt={...course.tees[0],id:uuid(66),name:'Blue',rating_category:'M'};
+    // Deliberately distinct hole metadata: a Blue label over White geometry is not the saved card.
+    const alt={...course.tees[0],id:uuid(66),name:'Blue',rating_category:'M',holes:course.tees[0].holes.map(h=>h.hole_number===1?{...h,par:5}:h)};
     state.data.courses=[{...course,tees:[{...course.tees[0],rating_category:'U'},alt,{...alt,id:uuid(67),name:'Gold'},{...alt,id:uuid(68),name:'White Tee',rating:null}]}];
-    Object.assign(squad.texas_scramble_sessions,{course_id:previous?course.id:null,tee_id:previous?alt.id:null});squad.texas_scramble_hole_scores=[];
-    state.data.assignments=[tx];state.data.scrambleSquads=[squad];state.data.segments=tx.matches.match_segments;
-    const view=await openHome(t,state);await visit(view,'Play');await view.page.selectOption('#matchSelect',tx.matches.id);
-    const tees=view.page.locator('#teeSelect');
-    if(previous){assert.equal(await tees.inputValue(),alt.id);assert.ok(await tees.isDisabled());}
-    else{await view.page.selectOption('#courseSelect',course.id);assert.deepEqual(await tees.locator('option:not(:disabled)').evaluateAll(rows=>rows.map(o=>o.value)),['',course.tees[0].id]);assert.equal(await tees.inputValue(),'','showing a course must not lock a shared tee');}
-    assert.ok(!view.calls.includes('select_texas_scramble_course_tee'));
+    const session=squad.texas_scramble_sessions, savedBlue=binding==='Blue';
+    const status=binding?'live':'scheduled';
+    Object.assign(session,{status,course_id:binding?course.id:null,tee_id:binding?(savedBlue?alt.id:course.tees[0].id):null});
+    Object.assign(tx.matches,{status,course_id:session.course_id,courses:binding?{name:course.name}:null});
+    squad.status=tx.matches.match_segments[0].status=status;
+    state.savedTexas=squad.texas_scramble_hole_scores=savedBlue?[{id:uuid(75),squad_id:squad.id,hole_number:1,gross_score:5,tee_shot_player_id:partner,submitted_by:golfer}]:[];
+    state.matches=[tx];state.data.assignments=[tx];state.data.matches=[tx.matches];state.data.scrambleSquads=[squad];state.data.segments=tx.matches.match_segments;
+    const before=structuredClone({session,scores:state.savedTexas});
+    const view=await openHome(t,state),page=view.page;await visit(view,'Play');
+    const choice=matchup(page,tx.matches.id);await expect(choice).toBeVisible();await noPlayerSetup(page);
+    if(binding) await expect(choice).toContainText(`${binding} tees`);
+    else await expect(choice).not.toContainText(/(?:White|Blue|Gold) tees/i);
+    assert.deepEqual(state.fullReads,[]);await choice.click();
+    if(!binding) {
+      const notice=page.locator('[data-cup-shell-status]');await expect(notice).toBeVisible();await expect(notice).toContainText(/organizer.*setting up/i);
+      await expect(page.locator('#roundWorkspace')).toBeHidden();await expect(page.locator('#scoreView input:visible,#scoreView select:visible')).toHaveCount(0);
+    } else {
+      await expect(page.locator('[data-cup-label]')).toContainText(`${course.name} · ${binding} tees`);
+      const row=page.locator('#teamScorecardRows .team-hole-row').first();await expect(row).toBeVisible();
+      if(savedBlue) {
+        await expect(row).toContainText('Par 5');await expect(row.getByLabel('Team gross')).toHaveValue('5');await expect(row.getByLabel('Tee shot used')).toHaveValue(partner);
+        await expect(row.getByRole('button',{name:'Locked'})).toBeDisabled();await expect(row.getByLabel('Tee shot used')).toBeDisabled();
+      } else { await expect(row).toContainText('Par 4');await expect(row.getByLabel('Team gross')).toBeEditable();await expect(row.getByLabel('Team gross')).toHaveValue(''); }
+    }
+    await noPlayerSetup(page);assert.deepEqual(state.fullReads,[tx.matches.id]);assert.deepEqual(mutations(view),[]);
+    assert.deepEqual({session,scores:state.savedTexas},before);
   }
 });
 

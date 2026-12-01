@@ -1,0 +1,37 @@
+/* Only the verified matchup subtree; never reveal a panel hidden by Play. */
+.cup-side-card {
+  box-sizing: border-box;
+  width: 100%; max-width: 39rem; min-width: 0;
+  padding: clamp(12px, 3vw, 22px);
+  background: #fff; color: var(--ink, #17191c);
+  border: 1px solid var(--line, #d7d3cc); border-radius: 6px;
+  font: 1rem/1.35 'DM Sans', system-ui, sans-serif;
+  overflow-wrap: anywhere;
+}
+.cup-side-card *, .cup-side-card *::before { box-sizing: border-box; }
+.cup-side-card [hidden] { display: none !important; }
+.cup-side-card header { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; }
+.cup-side-card h3 { flex: 1 1 10rem; margin: 0; font: 750 1.15rem/1.2 'Libre Franklin', system-ui, sans-serif; }
+.cup-side-card button, .cup-side-card input, .cup-side-card select {
+  min-width: 44px; min-height: 44px; max-width: 100%; margin: 0; border: 1px solid #838789;
+  border-radius: 4px; background: #fff; color: inherit; padding: 6px 10px; font: inherit;
+}
+.cup-side-card button { cursor: pointer; touch-action: manipulation; font-weight: 700; }
+.cup-side-card header button { margin-left: auto; font-size: .875rem; }
+.cup-side-card p { margin: 8px 0; }
+.cup-side-card [data-cup-matchup] { font-weight: 600; }
+.cup-side-card > div > label { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 10px; font-weight: 700; }
+.cup-side-card fieldset { margin: 0; min-width: 0; padding: 0; border: 0; }
+.cup-side-card legend { margin: 0 0 4px; padding: 0; font-weight: 750; }
+.cup-side-card fieldset label {
+  display: grid; grid-template-columns: minmax(0, 1fr) 4.25rem; align-items: center; gap: 8px;
+  padding: 4px 0; border-top: 1px solid var(--line, #d7d3cc);
+}
+.cup-side-card input { width: 100%; text-align: center; font-variant-numeric: tabular-nums; }
+.cup-side-card input:read-only { border-color: #d7d3cc; background: #f3f2ef; font-weight: bold; }
+.cup-side-card [type=submit] { width: 100%; margin-top: 6px; border-color: var(--cardinal, #750014); background: var(--cardinal, #750014); color: #fff; }
+.cup-side-card button:disabled { cursor: default; border-color: #d7d3cc; background: #efeeeb; color: #53575c; }
+.cup-side-card :is(button, input, select):focus-visible { outline: 2px solid var(--cardinal, #750014); outline-offset: 2px; }
+.cup-side-card [data-cup-progress], .cup-side-card form + p, .cup-side-card [role=status] { font-size: .875rem; }
+.cup-side-card [role=status] { font-weight: 650; }
+.cup-side-card [role=status]:empty { margin: 0; }

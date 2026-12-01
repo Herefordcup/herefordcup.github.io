@@ -69,7 +69,7 @@ function readbacks(rest, roots, actors) {
     tournamentRows,
     tournament: async () => one(await rest('tournaments', { id: eq(tournamentId), select: '*' }), 'owned tournament'),
     memberships: () => tournamentRows('tournament_memberships', 'tournament_id,user_id,role,team,status', 'user_id'),
-    profiles: () => rest('profiles', { id: inList(actors.map(a => a.id)), select: 'id,display_name,handicap_index,role'+(roots.weekendLane?',handicap_needs_entry':'') }),
+    profiles: () => rest('profiles', { id: inList(actors.map(a => a.id)), select: 'id,display_name,handicap_index,role'+(roots.weekendLane || roots.matchupsLane?',handicap_needs_entry':'') }),
     playerRounds: () => rest('rounds', { user_id: inList(actors.map(a => a.id)), select: 'id,user_id,match_id' }),
     course: async () => one(await rest('courses', { id: eq(courseId), select: '*' }), 'owned course'),
     tee: async () => one(await rest('tees', { id: eq(teeId), course_id: eq(courseId), select: '*' }), 'owned tee'),
@@ -85,12 +85,47 @@ function readbacks(rest, roots, actors) {
   };
 }
 
+// Dedicated stack only. These probes cannot write; they read the native ledger independently
+// of the player UI/RPC receipts. Archive sentinels deliberately request no historical names.
+function matchupReadbacks({ rest, user }, actors) {
+  const owners = inList(actors.map(a => a.id));
+  return {
+    ledger: async () => {
+      const [rounds, scores] = await Promise.all([
+        rest('rounds', { user_id: owners, select: 'id,user_id,match_id,course_id,tee_id,course_handicap', order: 'id' }),
+        rest('scores', { user_id: owners, select: 'id,round_id,user_id,hole_number,gross_score,submitted_by', order: 'id' }),
+      ]);
+      return { rounds, scores };
+    },
+    segments: match => rest('match_segments', { match_id: eq(match), select: '*', order: 'segment_number' }),
+    lineup: segment => rest('match_segment_players', { segment_id: eq(segment), select: 'user_id,side,team', order: 'playing_order' }),
+    outcomes: segment => rest('match_hole_outcomes', { segment_id: eq(segment), select: 'id,segment_id,hole_number,winner,submitted_by', order: 'hole_number' }),
+    audits: match => rest('match_result_audit', { match_id: eq(match), select: 'id,match_id,segment_id,action,new_status,new_differential,new_holes_played,changed_by', order: 'event_sequence' }),
+    signedInPlayers: async () => {
+      const logins = await Promise.all(actors.slice(1).map(async actor => {
+        const row = await user(actor.id, 'GET');
+        check(row?.id === actor.id, 'cannot verify a fixture login');
+        return row.last_sign_in_at ? row.id : null;
+      }));
+      return logins.filter(Boolean);
+    },
+    publishedVersions: async () => {
+      const editions = await rest('legacy_editions', { published: 'eq.true', select: 'id,updated_at', order: 'id' });
+      check(editions.length > 0, 'expected existing published archive versions');
+      const results = await rest('legacy_results', { edition_id: inList(editions.map(e => e.id)), select: 'id,edition_id,updated_at', order: 'id' });
+      return { editions, results };
+    },
+  };
+}
+
 async function seed(api, owned, password) {
   const { actors, tag, tournamentId, courseId, teeId } = owned;
   const { rest } = api;
   const insert = (table, body) => rest(table, {}, { method: 'POST', body });
-  for (const [key, name, storedIndex] of candidates) {
-    const handicap = owned.rulesLane ? { organizer:0, blue:0, white:20, member:16, partner:4 }[key]
+  const roster = owned.matchupsLane ? [...candidates, ['otherblue', 'Second Blue Golfer', 3], ['otherwhite', 'Second White Golfer', 7]] : candidates;
+  for (const [key, name, storedIndex] of roster) {
+    const handicap = owned.matchupsLane ? ({ blue:0, white:0, member:9, partner:4 }[key] ?? storedIndex)
+      : owned.rulesLane ? { organizer:0, blue:0, white:20, member:16, partner:4 }[key]
       : owned.weekendLane && key==='partner' ? null : storedIndex;
     const email = `competition-${tag}-${key}@local.test`;
     const role = key === 'organizer' ? 'admin' : 'player';
@@ -114,8 +149,9 @@ async function seed(api, owned, password) {
   const activeOrganizer = owned.weekendLane || owned.rulesLane;
   const memberStatus=id=>id===organizer.id && !activeOrganizer?'pending':'active';
   const memberRole=id=>id===organizer.id && activeOrganizer?'admin':'player';
+  const teamFor=id=>!owned.matchupsLane || id===organizer.id ? null : players.findIndex(p=>p.id===id)%2 ? 'silver' : 'cardinal';
   await rest('tournament_memberships', { on_conflict: 'tournament_id,user_id' }, { method: 'POST', prefer: 'resolution=merge-duplicates',
-    body: actors.map(({ id }) => ({ tournament_id: tournamentId, user_id: id, team: null, role:memberRole(id),
+    body: actors.map(({ id }) => ({ tournament_id: tournamentId, user_id: id, team: teamFor(id), role:memberRole(id),
       status:memberStatus(id), joined_at:memberStatus(id)==='active' ? joined : null })) });
   if (owned.control) {
     // Same year, different slug. Keep it out of both the dated public preview and the live player dashboard.
@@ -131,8 +167,12 @@ async function seed(api, owned, password) {
       actors.every(a => roster.some(m => m.user_id===a.id && m.team===null && m.role===memberRole(a.id) && m.status==='active')), 'unexpected control root or roster');
   }
   await insert('courses', { id: courseId, name: 'Competition QA Links', location: 'Disposable', active: true, created_by: organizer.id });
-  await insert('tees', { id: teeId, course_id: courseId, name: owned.rulesLane ? 'White' : 'Competition QA Rated', rating_category: 'M', rating: 72, slope: 113, rating_par: 72, par: 72, yardage: 6300 });
-  await insert('holes', Array.from({ length: 18 }, (_, i) => ({ tee_id: teeId, hole_number: i + 1, stroke_index: i + 1, par: 4, yardage: 350 })));
+  const tees = [{ id:teeId, name: owned.matchupsLane ? 'Gold' : owned.rulesLane ? 'White' : 'Competition QA Rated', rating:72, slope:113 }];
+  if (owned.matchupsLane) tees.push({ id:randomUUID(), name:'Copper', rating:70, slope:110 });
+  for (const tee of tees) {
+    await insert('tees', { ...tee, course_id:courseId, rating_category:'M', rating_par:72, par:72, yardage:6300 });
+    await insert('holes', Array.from({ length:18 }, (_,i) => ({ tee_id:tee.id, hole_number:i+1, stroke_index:i+1, par:4, yardage:350 })));
+  }
 
   const read = readbacks(rest, owned, actors);
   const [tournament, course, tee, holes, memberships, profiles] = await Promise.all([
@@ -142,13 +182,15 @@ async function seed(api, owned, password) {
     && tournament.created_by === organizer.id && tournament.starts_on === starts_on && tournament.ends_on === ends_on, 'wrong tournament selected');
   check(memberships.length === actors.length && profiles.length === actors.length && actors.every(actor =>
     profiles.some(p => p.id === actor.id && p.role === actor.role && p.display_name === actor.name && Number(p.handicap_index) === (actor.handicap ?? 0)
-      && (!owned.weekendLane || p.handicap_needs_entry === (actor.handicap===null)))
-    && memberships.some(m => m.user_id === actor.id && m.tournament_id === tournamentId && m.team === null && m.role === memberRole(actor.id)
+      && (!(owned.weekendLane || owned.matchupsLane) || p.handicap_needs_entry === (actor.handicap===null)))
+    && memberships.some(m => m.user_id === actor.id && m.tournament_id === tournamentId && m.team === teamFor(actor.id) && m.role === memberRole(actor.id)
       && m.status === memberStatus(actor.id))), 'wrong roster or privileges');
   check(course.active && course.created_by === organizer.id && tee.course_id === courseId && tee.rating_category === 'M'
     && Number(tee.rating) === 72 && tee.slope === 113 && tee.rating_par === 72 && tee.par === 72 && tee.yardage === 6300
     && holes.length === 18 && holes.every((h,i) => h.hole_number === i+1 && h.stroke_index === i+1 && h.par === 4 && h.yardage === 350), 'incomplete rated tee');
-  return { archiveLane: owned.archiveLane, weekendLane: owned.weekendLane, rulesLane: owned.rulesLane, control: owned.control, organizer, players, captains: { blue: players[0], white: players[1] }, member: players[2], tournament, course, tee, read };
+  if (owned.matchupsLane) Object.assign(read, matchupReadbacks(api, actors));
+  return { archiveLane: owned.archiveLane, weekendLane: owned.weekendLane, rulesLane: owned.rulesLane && !owned.matchupsLane,
+    matchupsLane: owned.matchupsLane, control: owned.control, organizer, players, captains: { blue: players[0], white: players[1] }, member: players[2], tournament, course, tee, read };
 }
 
 async function cleanup({ rest, user }, { actors, tournamentId, slug, courseId, teeId, archiveLane, tournamentInserted, control }) {
@@ -193,8 +235,9 @@ async function cleanup({ rest, user }, { actors, tournamentId, slug, courseId, t
 export async function withCompetitionFixture(use, env = process.env, transport) {
   const origin = assertDisposableSupabaseUrl(env.E2E_SUPABASE_URL);
   const archiveLane=env.E2E_COMPETITION_ARCHIVE_LANE==='1', journey=env.E2E_COMPETITION_JOURNEY ?? 'competition';
-  check(['competition','weekend','rules2027'].includes(journey),'unrecognized competition journey');
-  const weekendLane=journey==='weekend', rulesLane=journey==='rules2027';
+  check(['competition','weekend','rules2027','matchups'].includes(journey),'unrecognized competition journey');
+  const weekendLane=journey==='weekend', matchupsLane=journey==='matchups';
+  const rulesLane=journey==='rules2027' || matchupsLane; // Both get the guarded canonical fixture, on distinct databases.
   check(!(weekendLane || rulesLane) || archiveLane,'edition-specific setup requires a standalone stack');
   const { E2E_SERVICE_ROLE_KEY: serviceKey, E2E_SUPABASE_PUBLISHABLE_KEY: publishable, E2E_USER_PASSWORD: password } = env;
   if (!serviceKey || !publishable || !(password?.length >= 16)) throw new Error('Missing disposable runner configuration.');
@@ -214,7 +257,7 @@ export async function withCompetitionFixture(use, env = process.env, transport) 
     check(Array.isArray(results) && results.length === 0, message);
   }
   const tag = randomBytes(10).toString('hex');
-  const owned = { tag, archiveLane, weekendLane, rulesLane, slug: rulesLane ? 'hereford-cup-2027' : `competition-qa-${tag}`,
+  const owned = { tag, archiveLane, weekendLane, rulesLane, matchupsLane, slug: rulesLane ? 'hereford-cup-2027' : `competition-qa-${tag}`,
     control: rulesLane ? { id: randomUUID(), slug: `competition-control-${tag}` } : null,
     tournamentId: randomUUID(), courseId: randomUUID(), teeId: randomUUID(), actors: [] };
   try { return await use(await seed(api, owned, password)); }

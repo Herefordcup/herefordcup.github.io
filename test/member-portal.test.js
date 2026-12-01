@@ -134,7 +134,7 @@ test('More includes a tournament player directory without private contact data',
   assert.match(html, /id="playersList"/);
   assert.match(html, />Players</);
   assert.match(supabaseScript, /profiles!tournament_memberships_user_id_fkey\(display_name, handicap_index, handicap_needs_entry, profile_photo_path\)/);
-  assert.match(portalScript, /from '\.\/supabase\.js\?v=cup-rules-2027-1'/);
+  assert.match(portalScript, /from '\.\/supabase\.js\?v=cup-play-1'/);
   assert.match(portalScript, /function renderPlayers\(/);
   assert.doesNotMatch(portalScript, /player\.email|profiles\(email/);
 });
@@ -271,7 +271,7 @@ test('scorecard setup includes an 18-hole, front-nine, and back-nine selector', 
   assert.match(html, /<option value="front9">Front 9 \(holes 1–9\)<\/option>/);
   assert.match(html, /<option value="back9">Back 9 \(holes 10–18\)<\/option>/);
   assert.match(portalScript, /holeNumbersForRound\(holeRangeSelect\.value, segments\)/);
-  assert.match(html, /src="src\/portal\.js\?v=cup-rules-2027-1"/);
+  assert.match(html, /src="src\/portal\.js\?v=cup-play-1"/);
   assert.match(portalScript, /from '\.\/round-entry\.js\?v=round-holes-1'/);
 });
 
