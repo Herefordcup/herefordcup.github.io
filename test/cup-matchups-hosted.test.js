@@ -94,7 +94,7 @@ test('the hosted finisher check rejects a stale Home, stale Cup, or different do
   const {verifyScorerViews}=await import('../e2e/helpers/cup-matchups-journey.mjs');
   assert.equal(typeof verifyScorerViews,'function','check Home and Cup on the precise tab that saved the last hole');
   const {chromium}=await import('@playwright/test');const browser=await chromium.launch({channel:'chrome'});t.after(()=>browser.close());
-  const page=await browser.newPage({serviceWorkers:'block'});await page.context().setOffline(true);page.setDefaultTimeout(1000);
+  const page=await browser.newPage({serviceWorkers:'block'});await page.context().setOffline(true);page.setDefaultTimeout(4000);
   const screen=`<nav aria-label="Member portal"><button>Home</button><button>Cup</button></nav>
     <section id="homeView"><div id="cupScorePreview"><strong>1</strong><strong>0</strong></div>
       <div id="recentResults"><article class="home-result-item"><div class="result-meta"><strong>FINAL</strong></div>

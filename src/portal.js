@@ -50,7 +50,7 @@ import {
   uploadProfilePhoto,
   validateAuthInput,
   waitForPasswordRecovery,
-} from './supabase.js?v=cup-play-1';
+} from './supabase.js?v=draft-notifications-1';
 
 const authView = document.querySelector('#authView');
 const accessPendingView = document.querySelector('#accessPendingView');
@@ -96,6 +96,25 @@ const profilePhotoRemove = document.querySelector('#profilePhotoRemove');
 const profileSetupMessage = document.querySelector('#profileSetupMessage');
 const notificationPreferencesForm = document.querySelector('#notificationPreferencesForm');
 const notificationPreferencesMessage = document.querySelector('#notificationPreferencesMessage');
+const notificationPhone = document.querySelector('#notificationPhone');
+const notificationPhoneOtp = document.querySelector('#notificationPhoneOtp');
+const notificationPhoneState = document.querySelector('#notificationPhoneState');
+const notificationSmsAvailability = document.querySelector('#notificationSmsAvailability');
+
+async function requestNotificationPhoneVerification(phone) {
+  const normalized = String(phone ?? '').replace(/[\s().-]/g, '');
+  if (!/^\+[1-9]\d{7,14}$/.test(normalized)) throw new Error('Enter a phone number with country code, such as +1 555 123 4567.');
+  const { error } = await (await getSupabase()).auth.updateUser({ phone: normalized });
+  if (error) throw error;
+}
+
+async function confirmNotificationPhoneVerification({ phone, token }) {
+  const normalized = String(phone ?? '').replace(/[\s().-]/g, '');
+  const code = String(token ?? '').trim();
+  if (!/^\+[1-9]\d{7,14}$/.test(normalized) || !/^\d{4,8}$/.test(code)) throw new Error('Enter the phone number and verification code.');
+  const { error } = await (await getSupabase()).auth.verifyOtp({ phone: normalized, token: code, type: 'phone_change' });
+  if (error) throw error;
+}
 
 let session;
 let playerData;
@@ -832,10 +851,31 @@ function renderNotificationPreferences() {
     reminders_enabled: true,
     schedule_updates_enabled: true,
     new_member_admin_enabled: true,
+    draft_pick_channel: 'email',
+    sms_consent_granted: false,
+    phone_verified: false,
+    masked_phone: null,
+    sms_rollout_available: false,
   };
+  const verifiedPhone = session?.user?.phone_confirmed_at ? session.user.phone?.trim() : '';
+  if (verifiedPhone && !preferences.phone_verified) {
+    preferences.phone_verified = true;
+    preferences.masked_phone = `••• ••• ${verifiedPhone.replace(/\D/g, '').slice(-4)}`;
+  }
   notificationPreferencesForm.elements.remindersEnabled.checked = preferences.reminders_enabled;
   notificationPreferencesForm.elements.scheduleUpdatesEnabled.checked = preferences.schedule_updates_enabled;
   notificationPreferencesForm.elements.newMemberAdminEnabled.checked = preferences.new_member_admin_enabled;
+  const channel = notificationPreferencesForm.querySelector(`[name="draftPickChannel"][value="${preferences.draft_pick_channel ?? 'email'}"]`);
+  if (channel) channel.checked = true;
+  notificationPreferencesForm.elements.smsConsent.checked = Boolean(preferences.sms_consent_granted);
+  const smsChannels = notificationPreferencesForm.querySelectorAll('[name="draftPickChannel"][value="sms"], [name="draftPickChannel"][value="both"]');
+  smsChannels.forEach(option => { option.disabled = !preferences.sms_rollout_available; });
+  notificationSmsAvailability.textContent = preferences.sms_rollout_available
+    ? ''
+    : 'Text notifications are not available for this account during the controlled rollout. Choose Email or Off.';
+  notificationPhoneState.textContent = preferences.phone_verified
+    ? `Verified ${preferences.masked_phone ?? ''}`.trim()
+    : 'No verified phone';
   const membership = playerData.memberships.find(item => item.tournaments?.id === playerData.tournament?.id);
   notificationPreferencesForm.querySelector('[data-admin-notification]').hidden = membership?.role !== 'admin';
   notificationPreferencesMessage.textContent = '';
@@ -1697,21 +1737,58 @@ document.querySelectorAll('[data-open-view]').forEach(button => {
   button.addEventListener('click', () => showMemberView(button.dataset.openView, true));
 });
 
+document.querySelector('#notificationPhoneSend').addEventListener('click', async () => {
+  try {
+    notificationPreferencesMessage.textContent = 'Sending verification code…';
+    await requestNotificationPhoneVerification(notificationPhone.value);
+    notificationPreferencesMessage.textContent = 'Verification code sent.';
+    notificationPhoneOtp.focus();
+  } catch (error) {
+    notificationPreferencesMessage.textContent = error.message;
+  }
+});
+
+document.querySelector('#notificationPhoneConfirm').addEventListener('click', async () => {
+  try {
+    notificationPreferencesMessage.textContent = 'Verifying…';
+    await confirmNotificationPhoneVerification({ phone: notificationPhone.value, token: notificationPhoneOtp.value });
+    const digits = notificationPhone.value.replace(/\D/g, '');
+    playerData.notificationPreferences = {
+      ...playerData.notificationPreferences,
+      phone_verified: true,
+      masked_phone: `••• ••• ${digits.slice(-4)}`,
+      sms_consent_granted: false,
+    };
+    notificationPhoneOtp.value = '';
+    renderNotificationPreferences();
+    notificationPreferencesMessage.textContent = 'Phone verified. Review the text consent again, then save your notification settings.';
+  } catch (error) {
+    notificationPreferencesMessage.textContent = error.message;
+  }
+});
+
 notificationPreferencesForm.addEventListener('submit', async event => {
   event.preventDefault();
   const submitButton = notificationPreferencesForm.querySelector('[type="submit"]');
   try {
     submitButton.disabled = true;
     notificationPreferencesMessage.textContent = 'Saving…';
+    const draftPickChannel = notificationPreferencesForm.elements.draftPickChannel.value;
+    const smsConsent = notificationPreferencesForm.elements.smsConsent.checked;
+    if (['sms', 'both'].includes(draftPickChannel) && !playerData.notificationPreferences?.sms_rollout_available) throw new Error('Text notifications are not available for this account.');
+    if (['sms', 'both'].includes(draftPickChannel) && !smsConsent) throw new Error('Agree to recurring transactional texts before choosing Text or Both.');
+    if (['sms', 'both'].includes(draftPickChannel) && !playerData.notificationPreferences?.phone_verified) throw new Error('Verify a phone before choosing Text or Both.');
     const saved = await saveNotificationPreferences({
       tournamentId: playerData.tournament.id,
-      userId: session.user.id,
       remindersEnabled: notificationPreferencesForm.elements.remindersEnabled.checked,
       scheduleUpdatesEnabled: notificationPreferencesForm.elements.scheduleUpdatesEnabled.checked,
       newMemberAdminEnabled: notificationPreferencesForm.elements.newMemberAdminEnabled.checked,
+      draftPickChannel,
+      smsConsent,
     });
     playerData.notificationPreferences = saved;
-    notificationPreferencesMessage.textContent = 'Email settings saved.';
+    renderNotificationPreferences();
+    notificationPreferencesMessage.textContent = 'Notification settings saved.';
     setSyncStatus('Synced');
   } catch (error) {
     notificationPreferencesMessage.textContent = error.message;

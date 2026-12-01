@@ -8,7 +8,7 @@
   <title>Player Portal · Hereford Cup</title>
   <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="styles.css?v=home-standings-1">
-  <link rel="stylesheet" href="portal.css?v=compact-scorecard-1">
+  <link rel="stylesheet" href="portal.css?v=draft-notifications-1">
   <link rel="stylesheet" href="scorecard-edit.css?v=compact-scorecard-1">
   <link rel="stylesheet" href="home.css?v=portal-itinerary-days-1">
   <link rel="stylesheet" href="competition-tools.css?v=competition-2027-1">
@@ -204,14 +204,32 @@
           <section class="member-card players-card"><div class="section-kicker">MEMBERS</div><h2>Players</h2><p class="member-card-intro">The active Hereford Cup roster, team assignments, handicaps, and finalized rounds.</p><div id="playersList" class="players-list"><p class="empty-panel">Players will appear when the roster is published.</p></div></section>
           <div class="more-side-stack">
             <section class="member-card notification-preferences-card">
-              <div class="section-kicker">EMAIL ALERTS</div>
+              <div class="section-kicker">NOTIFICATIONS</div>
               <h2>Notifications</h2>
-              <p class="member-card-intro">Choose which Hereford Cup emails you receive.</p>
+              <p class="member-card-intro">Choose the Hereford Cup updates you receive.</p>
               <form id="notificationPreferencesForm" class="notification-preferences-form">
                 <label><input type="checkbox" name="remindersEnabled"> <span><strong>12-hour reminders</strong><small>Matches, golf, dinners, and other activities.</small></span></label>
                 <label><input type="checkbox" name="scheduleUpdatesEnabled"> <span><strong>Schedule changes</strong><small>Immediate changes and cancellations.</small></span></label>
                 <label data-admin-notification><input type="checkbox" name="newMemberAdminEnabled"> <span><strong>New member alerts</strong><small>For tournament administrators.</small></span></label>
-                <div class="notification-preferences-actions"><button class="button" type="submit">Save email settings</button><span id="notificationPreferencesMessage" role="status"></span></div>
+                <fieldset class="notification-channel-options">
+                  <legend>Draft pick alerts</legend>
+                  <small>How should we tell you when a captain selects you?</small>
+                  <small id="notificationSmsAvailability" role="status"></small>
+                  <div class="notification-channel-grid">
+                    <label><input type="radio" name="draftPickChannel" value="email"> Email</label>
+                    <label><input type="radio" name="draftPickChannel" value="sms"> Text</label>
+                    <label><input type="radio" name="draftPickChannel" value="both"> Both</label>
+                    <label><input type="radio" name="draftPickChannel" value="off"> Off</label>
+                  </div>
+                </fieldset>
+                <div class="notification-phone-controls">
+                  <strong>Verified phone</strong>
+                  <span id="notificationPhoneState">No verified phone</span>
+                  <div><input id="notificationPhone" type="tel" autocomplete="tel" inputmode="tel" placeholder="+1 555 123 4567" aria-label="Phone number"><button class="button" id="notificationPhoneSend" type="button">Send code</button></div>
+                  <div><input id="notificationPhoneOtp" type="text" autocomplete="one-time-code" inputmode="numeric" maxlength="8" placeholder="Verification code" aria-label="Verification code"><button class="button" id="notificationPhoneConfirm" type="button">Verify</button></div>
+                </div>
+                <label class="notification-consent"><input type="checkbox" name="smsConsent"> <span><strong>I agree to recurring transactional texts</strong><small>Draft alerts only. Message and data rates may apply. STOP opts you out. After START, organizer clearance and explicit re-consent are required.</small></span></label>
+                <div class="notification-preferences-actions"><button class="button" type="submit">Save notification settings</button><span id="notificationPreferencesMessage" role="status"></span></div>
               </form>
             </section>
             <a class="member-card more-link-card" href="past-trips.html"><div class="section-kicker">CUP HISTORY</div><h2>Past Trips</h2><p>Revisit every destination, champion, result, story, and moment captured.</p><span class="text-button">Open the full archive →</span></a>
@@ -243,6 +261,6 @@
     </form>
   </dialog>
 
-  <script type="module" src="src/portal.js?v=skills-result-1"></script>
+  <script type="module" src="src/portal.js?v=draft-notifications-1"></script>
 </body>
 </html>

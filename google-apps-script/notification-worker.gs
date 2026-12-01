@@ -67,6 +67,14 @@ function runNotificationWorker() {
   if (!lock.tryLock(1000)) return;
   try {
     const config = notificationConfig_();
+    try {
+      callNotificationFunction_(config, { action: 'dispatch_sms', limit: 20 });
+    } catch (error) {
+      if (/coordinate the SMS kill switch/i.test(String(error && error.message ? error.message : error))) {
+        throw error;
+      }
+      // Provider-side SMS failures are independently tracked; email must continue.
+    }
     let remainingQuota = MailApp.getRemainingDailyQuota();
     if (remainingQuota < 1) return;
     const claimed = callNotificationFunction_(config, { action: 'claim', limit: Math.min(20, remainingQuota) });

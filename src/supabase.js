@@ -243,8 +243,26 @@ export async function setTournamentMemberHandicap({ tournamentId, userId, handic
 
 export function notificationPreferencesOrNull(result) {
   if (!result?.error) return result?.data ?? null;
-  if (result.error.code === 'PGRST205') return null;
+  if (['PGRST202', 'PGRST205'].includes(result.error.code)) return null;
   throw result.error;
+}
+
+async function loadNotificationPreferences(supabase, tournamentId, userId) {
+  const legacyEmailPreferences = () => supabase.from('notification_preferences')
+    .select('reminders_enabled, schedule_updates_enabled, new_member_admin_enabled')
+    .eq('tournament_id', tournamentId)
+    .eq('user_id', userId)
+    .maybeSingle();
+  if (!supabase?.rest) return legacyEmailPreferences();
+  try {
+    const rpcResult = await supabase.rpc('get_notification_preferences', {
+      target_tournament_id: tournamentId,
+    });
+    if (!rpcResult?.error || !['PGRST202', 'PGRST205'].includes(rpcResult.error.code)) return rpcResult;
+  } catch {
+    // A cached backend may not know the new RPC yet; fail closed for SMS.
+  }
+  return legacyEmailPreferences();
 }
 
 export async function loadPlayerData(userId, { adminEdition } = {}) {
@@ -321,11 +339,7 @@ export async function loadPlayerData(userId, { adminEdition } = {}) {
       .select('user_id, status, role, team, joined_at, profiles!tournament_memberships_user_id_fkey(display_name, handicap_index, handicap_needs_entry, profile_photo_path)')
       .eq('tournament_id', tournament.id)
       .eq('status', 'active'),
-    supabase.from('notification_preferences')
-      .select('reminders_enabled, schedule_updates_enabled, new_member_admin_enabled')
-      .eq('tournament_id', tournament.id)
-      .eq('user_id', userId)
-      .maybeSingle(),
+    loadNotificationPreferences(supabase, tournament.id, userId),
     supabase.from('texas_scramble_squads')
       .select('*, texas_scramble_sessions!inner(*), texas_scramble_squad_players!texas_scramble_squad_players_squad_id_fkey(*, profiles(display_name)), texas_scramble_hole_scores(*)')
       .eq('texas_scramble_sessions.tournament_id', tournament.id)
@@ -338,7 +352,17 @@ export async function loadPlayerData(userId, { adminEdition } = {}) {
   for (const result of [assignmentsResult, tournamentMatchesResult, eventsResult, segmentsResult, rulesResult, statisticsResult, commentaryResult, roundsResult, playersResult, scrambleSquadsResult, holeOutcomesResult]) {
     if (result.error) throw result.error;
   }
-  const notificationPreferences = notificationPreferencesOrNull(notificationPreferencesResult);
+  const notificationPreferenceRow = notificationPreferencesOrNull(notificationPreferencesResult);
+  const notificationPreferences = notificationPreferenceRow ? {
+    reminders_enabled: notificationPreferenceRow.reminders_enabled,
+    schedule_updates_enabled: notificationPreferenceRow.schedule_updates_enabled,
+    new_member_admin_enabled: notificationPreferenceRow.new_member_admin_enabled,
+    draft_pick_channel: notificationPreferenceRow.draft_pick_channel ?? 'email',
+    sms_consent_granted: Boolean(notificationPreferenceRow.sms_consent_granted),
+    phone_verified: Boolean(notificationPreferenceRow.phone_verified),
+    masked_phone: notificationPreferenceRow.masked_phone ?? null,
+    sms_rollout_available: Boolean(notificationPreferenceRow.sms_rollout_available),
+  } : null;
   const photoPaths = [...new Set([
     profileResult.data?.profile_photo_path,
     ...(playersResult.data ?? []).map(player => player.profiles?.profile_photo_path),
@@ -374,20 +398,44 @@ export async function loadPlayerData(userId, { adminEdition } = {}) {
       reminders_enabled: true,
       schedule_updates_enabled: true,
       new_member_admin_enabled: true,
+      draft_pick_channel: 'email',
+      sms_consent_granted: false,
+      phone_verified: false,
+      masked_phone: null,
+      sms_rollout_available: false,
     },
   };
 }
 
-export async function saveNotificationPreferences({ tournamentId, userId, remindersEnabled, scheduleUpdatesEnabled, newMemberAdminEnabled }) {
+export async function saveNotificationPreferences({ tournamentId, remindersEnabled, scheduleUpdatesEnabled, newMemberAdminEnabled, draftPickChannel, smsConsent }) {
   const supabase = await getSupabase();
-  const { data, error } = await supabase.from('notification_preferences').upsert({
-    tournament_id: tournamentId,
-    user_id: userId,
-    reminders_enabled: Boolean(remindersEnabled),
-    schedule_updates_enabled: Boolean(scheduleUpdatesEnabled),
-    new_member_admin_enabled: Boolean(newMemberAdminEnabled),
-    updated_at: new Date().toISOString(),
-  }, { onConflict: 'tournament_id,user_id' }).select('reminders_enabled, schedule_updates_enabled, new_member_admin_enabled').single();
+  const { data, error } = await supabase.rpc('save_notification_preferences', {
+    target_tournament_id: tournamentId,
+    target_reminders_enabled: Boolean(remindersEnabled),
+    target_schedule_updates_enabled: Boolean(scheduleUpdatesEnabled),
+    target_new_member_admin_enabled: Boolean(newMemberAdminEnabled),
+    target_draft_pick_channel: draftPickChannel,
+    target_sms_consent: Boolean(smsConsent),
+  });
+  if (error) throw error;
+  return data;
+}
+
+export async function requestNotificationPhoneVerification(phone) {
+  const normalized = String(phone ?? '').replace(/[\s().-]/g, '');
+  if (!/^\+[1-9]\d{7,14}$/.test(normalized)) throw new Error('Enter a phone number with country code, such as +1 555 123 4567.');
+  const supabase = await getSupabase();
+  const { data, error } = await supabase.auth.updateUser({ phone: normalized });
+  if (error) throw error;
+  return data;
+}
+
+export async function confirmNotificationPhoneVerification({ phone, token }) {
+  const normalized = String(phone ?? '').replace(/[\s().-]/g, '');
+  const code = String(token ?? '').trim();
+  if (!/^\+[1-9]\d{7,14}$/.test(normalized) || !/^\d{4,8}$/.test(code)) throw new Error('Enter the phone number and verification code.');
+  const supabase = await getSupabase();
+  const { data, error } = await supabase.auth.verifyOtp({ phone: normalized, token: code, type: 'phone_change' });
   if (error) throw error;
   return data;
 }
