@@ -301,7 +301,7 @@ test('Past Trips cache-busts every changed scorecard dependency', async () => {
   assert.match(pastTripsHtml, /src="src\/past-trips\.js\?v=email-notices-1"/);
   assert.match(pastTripsScript, /from '\.\/supabase\.js\?v=email-notices-1'/);
   assert.match(pastTripsScript, /from '\.\/legacy\.js\?v=skills-place-archive-1'/);
-  assert.match(indexHtml, /src="src\/app\.js\?v=email-notices-1"/);
+  assert.match(indexHtml, /src="src\/app\.js\?v=public-booking-1"/);
   assert.match(appScript, /from '\.\/supabase\.js\?v=email-notices-1'/);
   assert.match(appScript, /from '\.\/legacy\.js\?v=skills-place-archive-1'/);
   assert.match(portalHtml, /src="src\/portal\.js\?v=email-notices-1"/);

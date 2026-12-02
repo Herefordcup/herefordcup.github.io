@@ -119,16 +119,20 @@ function renderActiveDay() {
   }));
 }
 
-function renderTabs() {
+function renderTabs(tournament) {
   const tabs = scheduleGroups.map((group, index) => {
     const tab = element('button');
     tab.type = 'button';
     tab.role = 'tab';
     tab.dataset.date = group.date;
     tab.setAttribute('aria-selected', String(group.date === activeDate));
+    // The organizer designated this trip's Thursday only, not the first day of every Cup.
+    const optionalThursday = tournament.editionYear === 2027 && tournament.name === 'Hereford Cup 2027'
+      && group.date === '2027-03-18';
+    const dateLabel = formatHomeDate(group.date, { weekday: 'short' });
     tab.append(
       element('span', '', `DAY ${index + 1}`),
-      document.createTextNode(formatHomeDate(group.date, { weekday: 'short' })),
+      document.createTextNode(optionalThursday ? `${dateLabel} · Optional` : dateLabel),
     );
     tab.addEventListener('click', () => {
       activeDate = group.date;
@@ -181,7 +185,7 @@ async function startPublicPreview() {
     renderTotals(preview.totals);
     scheduleGroups = groupPublicSchedule(preview);
     activeDate = scheduleGroups[0]?.date ?? null;
-    renderTabs();
+    renderTabs(tournament);
     renderActiveDay();
     pairingNotice.textContent = 'Pairings will appear after they are published.';
     pairingNotice.hidden = hasPublishedPublicPairings(preview.matches ?? []);
