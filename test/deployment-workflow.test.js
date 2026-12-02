@@ -88,7 +88,10 @@ test('migration history parser rejects incomplete, divergent, and unexpected his
   const matchupRelease=[...sideCards,'056'];
   const priorNotifications = [...matchupRelease,'057','058','059'];
   const emailOnlyRelease = [...priorNotifications,'060'];
-  assert.deepEqual(local, [...emailOnlyRelease,'061']);
+  const draftWelcomeRelease = [...emailOnlyRelease,'061'];
+  assert.deepEqual(local, [...draftWelcomeRelease,'062']);
+  assert.doesNotThrow(() => verifyMigrationHistory('prefix', listOutput(local, draftWelcomeRelease), local));
+  assert.throws(() => verifyMigrationHistory('complete', listOutput(local, draftWelcomeRelease), local), /every checked-out migration/);
   assert.doesNotThrow(() => verifyMigrationHistory('prefix', listOutput(local, emailOnlyRelease), local));
   assert.throws(() => verifyMigrationHistory('complete', listOutput(local, emailOnlyRelease), local), /every checked-out migration/);
   assert.doesNotThrow(() => verifyMigrationHistory('prefix', listOutput(local, priorNotifications), local));
