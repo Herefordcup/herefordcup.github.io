@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises';
 // Follow the HTML through real static and literal lazy imports. A new HTML entry URL alone
 // will not update an old cached module under an unchanged child URL.
 const root=new URL('../',import.meta.url), rules='cup-rules-2027-1', play='cup-play-1';
-const skills='skills-result-1', notifications='draft-notifications-1';
+const skills='skills-result-1', notifications='email-notices-1';
 const notificationAssets=new Set(['src/admin.js','src/app.js','src/past-trips.js','src/portal.js','src/supabase.js']);
 const outcomeAssets=new Set(['src/skills-contests.js','src/competition-hub.js','src/admin-workspaces.js','src/weekend-admin-target.js','src/admin.js','src/cup-matchups.js','src/portal.js']);
 const matchupAssets=new Set(['src/admin.js','src/app.js','src/past-trips.js','src/portal.js','src/supabase.js','src/competition-hub.js',

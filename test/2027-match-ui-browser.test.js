@@ -43,6 +43,11 @@ async function open(t, f, path) {
     return { data: one ? rows[0] ?? null : rows };
   });
   await page.exposeFunction('readRpc', async (name, args) => {
+    if (name === 'get_notification_preferences') {
+      assert.deepEqual(args,{target_tournament_id:edition});
+      f.reads.push({rpc:name,args});
+      return {data:{reminders_enabled:true,schedule_updates_enabled:true,new_member_admin_enabled:true,draft_pick_email_enabled:true}};
+    }
     const special = await f.rpc?.(name, args);
     if (special !== undefined) return { data: special };
     if (name === 'save_cup_side_match_plan') {

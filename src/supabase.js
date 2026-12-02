@@ -247,22 +247,21 @@ export function notificationPreferencesOrNull(result) {
   throw result.error;
 }
 
-async function loadNotificationPreferences(supabase, tournamentId, userId) {
-  const legacyEmailPreferences = () => supabase.from('notification_preferences')
-    .select('reminders_enabled, schedule_updates_enabled, new_member_admin_enabled')
-    .eq('tournament_id', tournamentId)
-    .eq('user_id', userId)
-    .maybeSingle();
-  if (!supabase?.rest) return legacyEmailPreferences();
+const emailPreferenceKeys = ['reminders_enabled', 'schedule_updates_enabled', 'new_member_admin_enabled', 'draft_pick_email_enabled'];
+
+function emailPreferences(row) {
+  if (!row || !emailPreferenceKeys.every(key => typeof row[key] === 'boolean')) return null;
+  return Object.fromEntries(emailPreferenceKeys.map(key => [key, row[key]]));
+}
+
+async function loadNotificationPreferences(supabase, tournamentId) {
   try {
-    const rpcResult = await supabase.rpc('get_notification_preferences', {
-      target_tournament_id: tournamentId,
-    });
-    if (!rpcResult?.error || !['PGRST202', 'PGRST205'].includes(rpcResult.error.code)) return rpcResult;
+    const result = await supabase.rpc('get_notification_preferences', { target_tournament_id: tournamentId });
+    return emailPreferences(notificationPreferencesOrNull(result));
   } catch {
-    // A cached backend may not know the new RPC yet; fail closed for SMS.
+    // This optional card must not block Home or overwrite an unread opt-out.
+    return null;
   }
-  return legacyEmailPreferences();
 }
 
 export async function loadPlayerData(userId, { adminEdition } = {}) {
@@ -306,7 +305,7 @@ export async function loadPlayerData(userId, { adminEdition } = {}) {
     };
   }
 
-  const [assignmentsResult, tournamentMatchesResult, eventsResult, segmentsResult, rulesResult, statisticsResult, commentaryResult, roundsResult, playersResult, notificationPreferencesResult, scrambleSquadsResult, holeOutcomesResult] = await Promise.all([
+  const [assignmentsResult, tournamentMatchesResult, eventsResult, segmentsResult, rulesResult, statisticsResult, commentaryResult, roundsResult, playersResult, notificationPreferences, scrambleSquadsResult, holeOutcomesResult] = await Promise.all([
     supabase.from('match_players')
       .select('team, matches!inner(*, courses(name), match_handicaps:rounds(match_id,user_id,tee_id,course_handicap)), profiles(display_name)')
       .eq('user_id', userId)
@@ -339,7 +338,7 @@ export async function loadPlayerData(userId, { adminEdition } = {}) {
       .select('user_id, status, role, team, joined_at, profiles!tournament_memberships_user_id_fkey(display_name, handicap_index, handicap_needs_entry, profile_photo_path)')
       .eq('tournament_id', tournament.id)
       .eq('status', 'active'),
-    loadNotificationPreferences(supabase, tournament.id, userId),
+    loadNotificationPreferences(supabase, tournament.id),
     supabase.from('texas_scramble_squads')
       .select('*, texas_scramble_sessions!inner(*), texas_scramble_squad_players!texas_scramble_squad_players_squad_id_fkey(*, profiles(display_name)), texas_scramble_hole_scores(*)')
       .eq('texas_scramble_sessions.tournament_id', tournament.id)
@@ -352,17 +351,7 @@ export async function loadPlayerData(userId, { adminEdition } = {}) {
   for (const result of [assignmentsResult, tournamentMatchesResult, eventsResult, segmentsResult, rulesResult, statisticsResult, commentaryResult, roundsResult, playersResult, scrambleSquadsResult, holeOutcomesResult]) {
     if (result.error) throw result.error;
   }
-  const notificationPreferenceRow = notificationPreferencesOrNull(notificationPreferencesResult);
-  const notificationPreferences = notificationPreferenceRow ? {
-    reminders_enabled: notificationPreferenceRow.reminders_enabled,
-    schedule_updates_enabled: notificationPreferenceRow.schedule_updates_enabled,
-    new_member_admin_enabled: notificationPreferenceRow.new_member_admin_enabled,
-    draft_pick_channel: notificationPreferenceRow.draft_pick_channel ?? 'email',
-    sms_consent_granted: Boolean(notificationPreferenceRow.sms_consent_granted),
-    phone_verified: Boolean(notificationPreferenceRow.phone_verified),
-    masked_phone: notificationPreferenceRow.masked_phone ?? null,
-    sms_rollout_available: Boolean(notificationPreferenceRow.sms_rollout_available),
-  } : null;
+
   const photoPaths = [...new Set([
     profileResult.data?.profile_photo_path,
     ...(playersResult.data ?? []).map(player => player.profiles?.profile_photo_path),
@@ -394,50 +383,26 @@ export async function loadPlayerData(userId, { adminEdition } = {}) {
     scrambleSquads: scrambleSquadsResult.data ?? [],
     holeOutcomes: holeOutcomesResult.data ?? [],
     profilePhotoUrls,
-    notificationPreferences: notificationPreferences ?? {
-      reminders_enabled: true,
-      schedule_updates_enabled: true,
-      new_member_admin_enabled: true,
-      draft_pick_channel: 'email',
-      sms_consent_granted: false,
-      phone_verified: false,
-      masked_phone: null,
-      sms_rollout_available: false,
-    },
+    notificationPreferences,
   };
 }
 
-export async function saveNotificationPreferences({ tournamentId, remindersEnabled, scheduleUpdatesEnabled, newMemberAdminEnabled, draftPickChannel, smsConsent }) {
+export async function saveNotificationPreferences({ tournamentId, remindersEnabled, scheduleUpdatesEnabled, newMemberAdminEnabled, draftPickEmailEnabled }) {
+  const wanted = emailPreferences({ reminders_enabled: remindersEnabled, schedule_updates_enabled: scheduleUpdatesEnabled,
+    new_member_admin_enabled: newMemberAdminEnabled, draft_pick_email_enabled: draftPickEmailEnabled });
+  if (!wanted) throw new Error('Incomplete email settings.');
   const supabase = await getSupabase();
-  const { data, error } = await supabase.rpc('save_notification_preferences', {
+  const { data, error } = await supabase.rpc('save_email_notification_preferences', {
     target_tournament_id: tournamentId,
-    target_reminders_enabled: Boolean(remindersEnabled),
-    target_schedule_updates_enabled: Boolean(scheduleUpdatesEnabled),
-    target_new_member_admin_enabled: Boolean(newMemberAdminEnabled),
-    target_draft_pick_channel: draftPickChannel,
-    target_sms_consent: Boolean(smsConsent),
+    target_reminders_enabled: remindersEnabled,
+    target_schedule_updates_enabled: scheduleUpdatesEnabled,
+    target_new_member_admin_enabled: newMemberAdminEnabled,
+    target_draft_pick_email_enabled: draftPickEmailEnabled,
   });
   if (error) throw error;
-  return data;
-}
-
-export async function requestNotificationPhoneVerification(phone) {
-  const normalized = String(phone ?? '').replace(/[\s().-]/g, '');
-  if (!/^\+[1-9]\d{7,14}$/.test(normalized)) throw new Error('Enter a phone number with country code, such as +1 555 123 4567.');
-  const supabase = await getSupabase();
-  const { data, error } = await supabase.auth.updateUser({ phone: normalized });
-  if (error) throw error;
-  return data;
-}
-
-export async function confirmNotificationPhoneVerification({ phone, token }) {
-  const normalized = String(phone ?? '').replace(/[\s().-]/g, '');
-  const code = String(token ?? '').trim();
-  if (!/^\+[1-9]\d{7,14}$/.test(normalized) || !/^\d{4,8}$/.test(code)) throw new Error('Enter the phone number and verification code.');
-  const supabase = await getSupabase();
-  const { data, error } = await supabase.auth.verifyOtp({ phone: normalized, token: code, type: 'phone_change' });
-  if (error) throw error;
-  return data;
+  const saved = emailPreferences(data);
+  if (!saved || emailPreferenceKeys.some(key => saved[key] !== wanted[key])) throw new Error('Could not verify the saved email settings.');
+  return saved;
 }
 
 export async function uploadProfilePhoto(file) {

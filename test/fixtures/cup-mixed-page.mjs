@@ -10,6 +10,8 @@ const sdk = `export const createClient=()=>({auth:{getSession:window.testSession
   insert(rows){q.insert=rows;return this},single(){return window.testRows(q,true)},maybeSingle(){return window.testRows(q,true)},
   then(ok,no){return window.testRows(q,false).then(ok,no)}}}});`;
 const argsByRPC = {
+  get_notification_preferences:['target_tournament_id'],
+  save_email_notification_preferences:['target_tournament_id','target_reminders_enabled','target_schedule_updates_enabled','target_new_member_admin_enabled','target_draft_pick_email_enabled'],
   request_tournament_membership:[], get_captain_draft:['target_tournament_id'], get_friday_tee_sheet:['target_tournament_id'],
   is_tournament_admin:['target_tournament_id'], get_competition_totals:['target_tournament_id'],
   save_match_plan_with_entry_modes:['match_payload','segment_payload'], save_cup_side_match_plan:['match_payload','segment_payload','p_tee_id'],

@@ -23,6 +23,10 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - name: Install Node dependencies
         run: npm ci --include=dev --ignore-scripts
+      - name: Exercise email delivery with synthetic data (no sends)
+        run: npx -y deno@2.9.6 test --node-modules-dir=auto supabase/functions/_shared/
+      - name: Type-check the email worker and retired endpoint
+        run: npx -y deno@2.9.6 check --node-modules-dir=auto supabase/functions/process-notifications/index.ts supabase/functions/twilio-webhooks/index.ts
       - name: Run the full suite on the clean Linux runner
         run: npm test
       - name: Install the reviewed Supabase CLI

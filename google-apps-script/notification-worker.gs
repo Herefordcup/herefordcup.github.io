@@ -67,14 +67,6 @@ function runNotificationWorker() {
   if (!lock.tryLock(1000)) return;
   try {
     const config = notificationConfig_();
-    try {
-      callNotificationFunction_(config, { action: 'dispatch_sms', limit: 20 });
-    } catch (error) {
-      if (/coordinate the SMS kill switch/i.test(String(error && error.message ? error.message : error))) {
-        throw error;
-      }
-      // Provider-side SMS failures are independently tracked; email must continue.
-    }
     let remainingQuota = MailApp.getRemainingDailyQuota();
     if (remainingQuota < 1) return;
     const claimed = callNotificationFunction_(config, { action: 'claim', limit: Math.min(20, remainingQuota) });
@@ -103,11 +95,11 @@ function runNotificationWorker() {
         sentDeliveryIds[deliveryId] = Date.now();
         saveSentDeliveryIds_(config.properties, sentDeliveryIds);
         results.push({ delivery_id: deliveryId, status: 'sent' });
-      } catch (error) {
+      } catch {
         results.push({
           delivery_id: deliveryId,
           status: 'failed',
-          error: String(error && error.message ? error.message : 'Gmail delivery failed').slice(0, 500),
+          error: 'Email delivery failed', // Provider exceptions can include the recipient's address.
         });
       }
     }

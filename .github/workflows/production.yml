@@ -19,7 +19,7 @@ jobs:
       - name: Install locked test dependencies
         run: npm ci --include=dev --ignore-scripts
       - name: Run notification Deno tests
-        run: npx -y deno@2.9.6 test --node-modules-dir=auto supabase/functions/_shared/notification-config.deno.ts supabase/functions/twilio-webhooks/callback-validation.deno.ts
+        run: npx -y deno@2.9.6 test --node-modules-dir=auto supabase/functions/_shared/
       - name: Type-check notification Edge Functions
         run: npx -y deno@2.9.6 check --node-modules-dir=auto supabase/functions/process-notifications/index.ts supabase/functions/twilio-webhooks/index.ts
       - name: Run the complete test suite
@@ -38,10 +38,12 @@ jobs:
         env:
           PROJECT_REF: ${{ vars.SUPABASE_PROJECT_ID }}
           HISTORY_READY: ${{ vars.SUPABASE_MIGRATION_HISTORY_READY }}
+          NOTIFICATION_WORKER_SECRET: ${{ secrets.NOTIFICATION_WORKER_SECRET }}
         run: |
           test "$GITHUB_REF" = "refs/heads/main"
           test "$PROJECT_REF" = "mqulycovrogurvmjcimt"
           test "$HISTORY_READY" = "true"
+          test -n "$NOTIFICATION_WORKER_SECRET"
       - name: Install the reviewed Supabase CLI
         uses: supabase/setup-cli@689adcfb80d947100a1eab127289b97d1fb07b13
         with:
@@ -93,6 +95,10 @@ jobs:
           printf '%s\n' "$functions"
           printf '%s\n' "$functions" | grep -F 'process-notifications'
           printf '%s\n' "$functions" | grep -F 'twilio-webhooks'
+          # Replace the previously deployed callback rather than leaving old code live.
+          retired_status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
+            "https://$PROJECT_REF.supabase.co/functions/v1/twilio-webhooks")"
+          test "$retired_status" = '410'
           health="$(curl --fail --silent --show-error \
             -H "Content-Type: application/json" \
             -H "x-notification-secret: $NOTIFICATION_WORKER_SECRET" \

@@ -60,10 +60,9 @@ jobs:
           if [ $? -ne 0 ]; then
             needs_action=true
             details="$details Edge Function read access failed."
-          elif ! printf '%s\n' "$functions" | grep -Fq 'process-notifications' \
-            || ! printf '%s\n' "$functions" | grep -Fq 'twilio-webhooks'; then
+          elif ! printf '%s\n' "$functions" | grep -Fq 'process-notifications'; then
             needs_action=true
-            details="$details Notification Edge Functions are not both deployed."
+            details="$details The email notification worker is not deployed."
           fi
           health="$(curl --fail --silent --show-error \
             -H "Content-Type: application/json" \

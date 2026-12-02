@@ -8,7 +8,7 @@ const text = path => readFile(new URL(path, root), 'utf8');
 test('each entrypoint is versioned while unchanged scoring imports retain their release key', async () => {
   const key = 'compact-scorecard-1';
   const entryKey = 'cup-play-1';
-  const notificationKey = 'draft-notifications-1';
+  const notificationKey = 'email-notices-1';
   const skillsKey = 'skills-result-1';
   for (const [page, entry] of [['index', 'app'], ['portal', 'portal'], ['admin', 'admin'], ['past-trips', 'past-trips']]) {
     const [html, js] = await Promise.all([text(`${page}.html`), text(`src/${entry}.js`)]);

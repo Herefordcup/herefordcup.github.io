@@ -6,7 +6,7 @@ const key='weekend-flow-1';
 const rules='cup-rules-2027-1';
 const play='cup-play-1';
 const skills='skills-result-1';
-const notifications='draft-notifications-1';
+const notifications='email-notices-1';
 test('approved weekend controls cannot be served through a stale Admin or Portal import chain',async()=>{
   const [admin,portal,hub,adminJs,portalJs]=await Promise.all(['admin.html','portal.html','src/competition-hub.js','src/admin.js','src/portal.js'].map(source));
   for(const [html,file] of [[admin,'admin'],[portal,'portal']]){
