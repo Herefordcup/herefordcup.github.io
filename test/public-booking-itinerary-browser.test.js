@@ -1,0 +1,106 @@
+import { after, before, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { fileURLToPath } from 'node:url';
+import { chromium, expect } from '@playwright/test';
+
+const origin = 'http://127.0.0.1';
+const tournament = { name: 'Hereford Cup 2027', editionYear: 2027, startsOn: '2027-03-18', endsOn: '2027-03-21', status: 'setup' };
+const events = [
+  { title: 'Tobacco Road', eventType: 'golf', startsAt: '2027-03-18T17:00:00Z', timePrecision: 'tbd', isCompetitive: false, publicDetails: 'Optional, non-competition round.' },
+  { title: 'Thursday dinner', eventType: 'meal', startsAt: '2027-03-19T00:00:00Z', isCompetitive: false },
+  { title: 'Pinehurst No. 3', eventType: 'golf', startsAt: '2027-03-19T12:00:00Z', endsAt: '2027-03-19T12:32:00Z', isCompetitive: true },
+  { title: 'Friday dinner', eventType: 'meal', startsAt: '2027-03-19T23:00:00Z', isCompetitive: false },
+  { title: 'Long drive', eventType: 'activity', startsAt: '2027-03-20T19:30:00Z', isCompetitive: true },
+  { title: 'Shuttle', eventType: 'travel', startsAt: '2027-03-21T17:30:00Z', timePrecision: 'approximate', isCompetitive: false },
+];
+let browser;
+before(async () => { browser = await chromium.launch({ channel: 'chrome' }); });
+after(async () => { await browser?.close(); });
+
+// Real public page and assets with an anonymous, disposable preview response. No network passthrough.
+async function openPage(t, { width = 390, feed = { tournament, events, matches: [] } } = {}) {
+  const page = await browser.newPage({ viewport: { width, height: 844 }, timezoneId: 'Asia/Tokyo', serviceWorkers: 'block' });
+  t.after(() => page.close());
+  const errors = [];
+  page.on('pageerror', e => errors.push(e.message));
+  await page.route('**/*', route => {
+    const url = new URL(route.request().url());
+    if (url.origin !== origin || route.request().method() !== 'GET') return route.abort();
+    if (url.pathname === '/src/supabase.js') return route.fulfill({ contentType: 'text/javascript', body: `
+      export const loadLegacyArchive = async () => [];
+      export const loadPublicTournamentPreview = async () => ${feed === 'unavailable' ? '{ throw Error("unavailable"); }' : `(${JSON.stringify(feed)})`};` });
+    if (!/^\/(index\.html|styles\.css|src\/[\w-]+\.js|assets\/icon\.svg)$/.test(url.pathname)) return route.abort();
+    return route.fulfill({ path: fileURLToPath(new URL(`..${url.pathname}`, import.meta.url)) });
+  });
+  await page.goto(`${origin}/index.html`);
+  await page.locator('#previewStatus[data-state]').waitFor();
+  t.after(() => assert.deepEqual(errors, []));
+  return page;
+}
+
+test('a signed-out golfer can find and open the trip itinerary from the phone homepage', async t => {
+  const page = await openPage(t, { width: 320 });
+  const link = page.getByRole('link', { name: 'View trip itinerary', exact: true });
+  await expect(link).toBeVisible({ timeout: 1000 });
+  await link.click();
+  assert.equal(new URL(page.url()).hash, '#itinerary');
+  const schedule = page.locator('#itinerary');
+  await expect(schedule.getByRole('heading', { name: 'Trip itinerary' })).toBeVisible();
+  await expect(schedule.getByText('Tobacco Road', { exact: true })).toBeVisible();
+  assert.equal(await schedule.evaluate(el => el.scrollWidth <= el.clientWidth + 1), true);
+  // Old shared match links still lead to this same schedule.
+  assert.equal(await page.locator('#matches').evaluate(el => el.contains(document.querySelector('#sessionTabs'))), true);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await expect(page.getByRole('navigation').getByRole('link', { name: 'Itinerary', exact: true })).toHaveAttribute('href', '#itinerary');
+});
+
+test('only the Thursday day tab is marked Optional, without relabeling individual activities or other days', async t => {
+  const page = await openPage(t, { width: 320 });
+  const guide = page.locator('#itinerary');
+  const optional = guide.getByRole('tab', { name: /optional/i });
+  await expect(optional).toHaveCount(1, { timeout: 1000 });
+  await expect(optional).toHaveAccessibleName(/Thu, Mar 18.*Optional/i);
+  const card = name => guide.getByRole('article').filter({ has: page.getByText(name, { exact: true }) });
+  await expect(card('Tobacco Road')).toContainText('Time TBD');
+  await expect(card('Thursday dinner')).toContainText('8:00 PM');
+  await expect(guide.locator('.event-badge')).toHaveText(['Itinerary', 'Itinerary']);
+  await expect(guide).not.toContainText(/\brequired\b/i);
+  await guide.getByRole('tab', { name: /Fri/ }).click();
+  await expect(guide.locator('.event-badge')).toHaveText(['Cup event', 'Itinerary']);
+  await expect(card('Pinehurst No. 3')).toContainText('8:00–8:32 AM');
+  await guide.getByRole('tab', { name: /Sat/ }).click();
+  await expect(guide.locator('.event-badge')).toHaveText(['Cup event']);
+  await guide.getByRole('tab', { name: /Sun/ }).click();
+  await expect(card('Shuttle')).toContainText('Around 1:30 PM');
+  await expect(guide.locator('.event-badge')).toHaveText(['Itinerary']);
+  await expect(guide.getByText('Pairings will appear after they are published.')).toBeVisible();
+});
+
+test('published pairings remain visible without attendance labels, private notes or unpublished lineups', async t => {
+  const match = { name: 'Friday pairing', startsAt: '2027-03-19T13:00:00Z', status: 'scheduled',
+    segments: [{ segmentNumber: 1, format: 'fourball', status: 'scheduled', pairings: [
+      { team: 'cardinal', displayName: 'Blue golfer' }, { team: 'silver', displayName: 'White golfer' },
+    ] }] };
+  const page = await openPage(t, { feed: { tournament: { ...tournament, status: 'open' },
+    events: [{ ...events[2], notes: 'Member-only meeting place' }], matches: [match, { ...match, name: 'Unpublished lineup', segments: [] }] } });
+  const published = page.getByRole('article').filter({ hasText: 'Friday pairing' });
+  await expect(published).toContainText('Blue golfer');
+  await expect(published).toContainText('White golfer');
+  await expect(published).not.toContainText(/\b(?:required|optional)\b/i);
+  await expect(page.getByRole('tab', { name: /optional/i })).toHaveCount(0);
+  await expect(page.getByText('Member-only meeting place')).toHaveCount(0);
+  await expect(page.getByText('Unpublished lineup')).toHaveCount(0);
+  await expect(page.locator('#pairingNotice')).toBeHidden();
+});
+
+test('other editions, empty schedules and failed reads never invent an optional day', async t => {
+  for (const [feed, expected] of [
+    [{ tournament: { ...tournament, name: 'Different cup' }, events, matches: [] }, 'ready'],
+    [{ tournament, events: [], matches: [] }, 'ready'], [null, 'empty'], ['unavailable', 'unavailable'],
+  ]) {
+    const page = await openPage(t, { feed });
+    await expect(page.locator('#previewStatus')).toHaveAttribute('data-state', expected);
+    await expect(page.getByRole('tab', { name: /optional/i })).toHaveCount(0);
+    await expect(page.locator('#itinerary')).not.toContainText(/\brequired\b/i);
+  }
+});

@@ -14,7 +14,8 @@ test('each entrypoint is versioned while unchanged scoring imports retain their 
     const [html, js] = await Promise.all([text(`${page}.html`), text(`src/${entry}.js`)]);
     const featurePage = ['portal','admin'].includes(page);
 
-    assert.ok(html.includes(`src="src/${entry}.js?v=${notificationKey}"`), `${page} loads this release's entrypoint`);
+    const pageKey = page === 'index' ? 'public-booking-1' : notificationKey;
+    assert.ok(html.includes(`src="src/${entry}.js?v=${pageKey}"`), `${page} loads this release's entrypoint`);
     if (page === 'portal') assert.ok(js.includes("from './member-itinerary.js?v=portal-itinerary-days-1'"), 'Portal retains the existing itinerary module');
     if (featurePage) {
       assert.ok(js.includes(`from './competition-hub.js?v=${skillsKey}'`));
