@@ -54,12 +54,23 @@ test('a signed-out golfer can find and open the trip itinerary from the phone ho
   await expect(page.getByRole('navigation').getByRole('link', { name: 'Itinerary', exact: true })).toHaveAttribute('href', '#itinerary');
 });
 
-test('only the Thursday day tab is marked Optional, without relabeling individual activities or other days', async t => {
+test('Thursday shows DAY 1 · OPTIONAL on the day line, above the date, without changing activities or other days', async t => {
   const page = await openPage(t, { width: 320 });
   const guide = page.locator('#itinerary');
   const optional = guide.getByRole('tab', { name: /optional/i });
   await expect(optional).toHaveCount(1, { timeout: 1000 });
-  await expect(optional).toHaveAccessibleName(/Thu, Mar 18.*Optional/i);
+  await expect(optional.locator('span')).toHaveText('DAY 1 · OPTIONAL', { timeout: 1000 });
+  const expectedLines = ['DAY 1 · OPTIONAL\nThu, Mar 18', 'DAY 2\nFri, Mar 19', 'DAY 3\nSat, Mar 20', 'DAY 4\nSun, Mar 21'];
+  for (const width of [320, 1280]) {
+    await page.setViewportSize({ width, height: 900 });
+    assert.deepEqual(await guide.getByRole('tab').allInnerTexts(), expectedLines);
+    await expect(optional).toHaveAccessibleName('DAY 1 · OPTIONAL Thu, Mar 18');
+    assert.equal(await optional.evaluate(tab => {
+      const label = tab.querySelector('span');
+      const range = document.createRange(); range.selectNodeContents(label);
+      return range.getClientRects().length === 1 && tab.scrollWidth <= tab.clientWidth + 1;
+    }), true, `Day 1 and Optional should fit on one line at ${width}px`);
+  }
   const card = name => guide.getByRole('article').filter({ has: page.getByText(name, { exact: true }) });
   await expect(card('Tobacco Road')).toContainText('Time TBD');
   await expect(card('Thursday dinner')).toContainText('8:00 PM');
@@ -74,6 +85,9 @@ test('only the Thursday day tab is marked Optional, without relabeling individua
   await expect(card('Shuttle')).toContainText('Around 1:30 PM');
   await expect(guide.locator('.event-badge')).toHaveText(['Itinerary']);
   await expect(guide.getByText('Pairings will appear after they are published.')).toBeVisible();
+  await optional.click();
+  await expect(optional).toHaveAttribute('aria-selected', 'true');
+  await expect(card('Thursday dinner')).toBeVisible();
 });
 
 test('published pairings remain visible without attendance labels, private notes or unpublished lineups', async t => {
@@ -96,6 +110,7 @@ test('published pairings remain visible without attendance labels, private notes
 test('other editions, empty schedules and failed reads never invent an optional day', async t => {
   for (const [feed, expected] of [
     [{ tournament: { ...tournament, name: 'Different cup' }, events, matches: [] }, 'ready'],
+    [{ tournament: { ...tournament, editionYear: 2028 }, events, matches: [] }, 'ready'],
     [{ tournament, events: [], matches: [] }, 'ready'], [null, 'empty'], ['unavailable', 'unavailable'],
   ]) {
     const page = await openPage(t, { feed });
