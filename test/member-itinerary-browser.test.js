@@ -87,6 +87,28 @@ test('the player sees one tournament day at a time, with Eastern times and all m
   await expect(page.getByText('Dinner at The Deuce', { exact: true })).not.toBeVisible();
 });
 
+test('the member itinerary orders grouped tee times by first start without showing booking annotations', async t => {
+  const golf = {event_type:'golf', is_competitive:false, public_details:'Optional, non-competition round.'};
+  const rows = [events[2],events[1],
+    { ...events[3], ...golf, tee_times:['2027-03-18T18:12:00Z','2027-03-18T18:24:00Z','2027-03-18T18:36:00Z'] },
+    { ...golf, title:'The Matchbox', starts_at:'2027-03-18T20:32:00Z', time_precision:'exact', tee_course_label:'Tobacco Road’s 12-hole par-3 course.', notes:'Private booking annotation', tee_times:['2027-03-18T15:52:00Z','2027-03-18T20:32:00Z'] },
+  ];
+  const page = await openHome(t,{width:320,rows});
+  const guide = page.locator('#schedulePreview'), panel = guide.getByRole('tabpanel');
+  const cards = panel.getByRole('article');
+  assert.deepEqual(await cards.locator('.itinerary-details strong').allTextContents(), ['The Matchbox','Tobacco Road','Dinner at The Deuce']);
+  for (const [i, times] of [['11:52 AM','4:32 PM'],['2:12 PM','2:24 PM','2:36 PM']].entries()) {
+    const col = cards.nth(i).locator('.itinerary-time');
+    assert.deepEqual(await col.locator('li').allTextContents(),times);
+    assert.deepEqual(await col.locator('time').allTextContents(),times);
+  }
+  await expect(cards.first()).toContainText('Golf · Tobacco Road’s 12-hole par-3 course.');
+  await expect(panel).not.toContainText(/Time TBD|11:12|Confirmed|Gilbert|foursome|players|Private booking annotation/i);
+  await expect(cards.last().locator('.itinerary-time')).toHaveText('8:00 PM');
+  await guide.getByRole('tab',{name:/Fri/}).click();
+  await expect(panel.getByRole('article').locator('.itinerary-time')).toHaveText('8:00–8:32 AM');
+});
+
 test('keyboard navigation selects and focuses days, and leaving Home keeps the chosen day', async t => {
   const page = await openHome(t, { width: 1280 });
   const tabs = page.getByRole('tablist', { name: 'Itinerary days' }).getByRole('tab');

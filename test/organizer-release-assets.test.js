@@ -14,9 +14,11 @@ test('each entrypoint is versioned while unchanged scoring imports retain their 
     const [html, js] = await Promise.all([text(`${page}.html`), text(`src/${entry}.js`)]);
     const featurePage = ['portal','admin'].includes(page);
 
-    const pageKey = page === 'index' ? 'public-booking-2' : notificationKey;
+    const usesTeeTimes = page === 'index' || page === 'portal';
+    const pageKey = usesTeeTimes ? 'itinerary-tee-times-1' : notificationKey;
     assert.ok(html.includes(`src="src/${entry}.js?v=${pageKey}"`), `${page} loads this release's entrypoint`);
-    if (page === 'portal') assert.ok(js.includes("from './member-itinerary.js?v=portal-itinerary-days-1'"), 'Portal retains the existing itinerary module');
+    if (usesTeeTimes) assert.ok(html.includes(`href="itinerary-tee-times.css?v=${pageKey}"`), 'both itinerary pages load the compact time styles');
+    if (page === 'portal') assert.ok(js.includes(`from './member-itinerary.js?v=${pageKey}'`), 'Portal loads the grouped itinerary module');
     if (featurePage) {
       assert.ok(js.includes(`from './competition-hub.js?v=${skillsKey}'`));
       assert.ok(html.includes('href="competition-tools.css?v=competition-2027-1"'), 'shared scoring styles are unchanged');

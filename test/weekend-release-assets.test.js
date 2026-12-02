@@ -10,7 +10,8 @@ const notifications='email-notices-1';
 test('approved weekend controls cannot be served through a stale Admin or Portal import chain',async()=>{
   const [admin,portal,hub,adminJs,portalJs]=await Promise.all(['admin.html','portal.html','src/competition-hub.js','src/admin.js','src/portal.js'].map(source));
   for(const [html,file] of [[admin,'admin'],[portal,'portal']]){
-    assert.ok(html.includes(`src="src/${file}.js?v=${notifications}"`),`${file} entrypoint`);
+    const entryVersion = file === 'portal' ? 'itinerary-tee-times-1' : notifications;
+    assert.ok(html.includes(`src="src/${file}.js?v=${entryVersion}"`),`${file} entrypoint`);
     assert.ok(html.includes(`href="draft-board.css?v=${key}"`),`${file} draft board`);
   }
   assert.ok(admin.includes(`admin-workspaces.js?v=${skills}`));
