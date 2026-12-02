@@ -164,7 +164,7 @@ test('public itinerary and dynamic day tabs include narrow-screen overflow prote
 test('all entrypoints that reach changed shared modules are cache-busted together', async () => {
   const sources = await Promise.all(cachePaths.map(path => readFile(new URL(path, import.meta.url), 'utf8')));
   for (const [index, source] of sources.slice(0, 3).entries()) {
-    const expected = 'draft-notifications-1';
+    const expected = 'email-notices-1';
     assert.ok(source.includes(`supabase.js?v=${expected}`), `missing shared data cache key in ${cachePaths[index]}`);
   }
   assert.match(sources[1], /home\.js\?v=itinerary-1/);

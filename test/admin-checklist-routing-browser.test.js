@@ -53,6 +53,10 @@ async function visit(t,f,href) {
   });
   await context.exposeFunction('readRpc',async(name,args)=>{
     calls.push({name,args});
+    if(name==='get_notification_preferences'){
+      assert.deepEqual(Object.keys(args),['target_tournament_id']);
+      return {data:{reminders_enabled:true,schedule_updates_enabled:true,new_member_admin_enabled:true,draft_pick_email_enabled:true}};
+    }
     if(name==='publish_friday_tee_sheet' && f.publishFridayOnce){const publish=f.publishFridayOnce;delete f.publishFridayOnce;return {data:await publish(args)};}
     if(name==='start_skills_contest' && f.startSkillsOnce){const start=f.startSkillsOnce;delete f.startSkillsOnce;return {data:await start(args)};}
     if(name==='record_skills_outcome' && f.recordSkillsOnce){

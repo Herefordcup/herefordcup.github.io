@@ -46,8 +46,9 @@ function localApi(origin, serviceKey, transport) {
 export function allowCompetitionBrowserRequest(request, webOrigin, supabaseUrl) {
   const apiOrigin = assertDisposableSupabaseUrl(supabaseUrl);
   check(webOrigin === 'http://127.0.0.1:4173', 'expected the disposable web origin');
-  const { origin } = new URL(request.url());
-  if (origin === apiOrigin || origin === webOrigin) return true;
+  const { origin, pathname } = new URL(request.url());
+  if (origin === webOrigin) return true;
+  if (origin === apiOrigin) return /^\/(auth|rest|storage)\/v1\//.test(pathname); // No Edge workers, even locally.
   // src/supabase.js imports the real browser SDK from esm.sh. No remote API, login or telemetry.
   const headers = request.headers();
   return origin === 'https://esm.sh' && request.resourceType() === 'script' && request.method() === 'GET'
@@ -58,6 +59,49 @@ const candidates = [
   ['organizer', 'Competition Organizer', 0], ['blue', 'Blue Captain Nominee', 8],
   ['white', 'White Captain Nominee', 12], ['member', 'Competition Player Three', 4], ['partner', 'Competition Player Four', 16],
 ];
+
+export function checkDraftEmailQueue(rows, { tournamentId, actorIds, optedOut, optedIn }, status) {
+  check(Array.isArray(rows) && rows.every(j => uuid(j?.id) && j.tournament_id === tournamentId && j.status === status)
+    && new Set(rows.map(j => j.id)).size === rows.length, 'unexpected job identity or queue state');
+  const signups = rows.filter(j => j.notification_type !== 'draft_pick');
+  check(signups.every(j => j.notification_type === 'new_member' && j.source_type === 'membership'
+    && j.recipient_user_id === null && actorIds.includes(j.source_id)) && new Set(signups.map(j => j.source_id)).size === signups.length,
+  'refusing non-fixture notification work');
+  const picks = rows.filter(j => j.notification_type === 'draft_pick');
+  check(optedOut !== optedIn && picks.length === 2 && [optedOut, optedIn].every(id =>
+    actorIds.includes(id) && picks.some(j => j.source_type === 'captain_draft' && j.source_id === id && j.recipient_user_id === id)),
+  'expected one targeted draft job for each of the two selected golfers');
+  for (const job of rows) {
+    const expectEmail = status === 'expanded' && job.notification_type === 'draft_pick' && job.recipient_user_id === optedIn;
+    check(Array.isArray(job.deliveries) && job.deliveries.length === (expectEmail ? 1 : 0), 'unexpected delivery count for a fixture job');
+    if (expectEmail) {
+      const [d] = job.deliveries;
+      check(d?.job_id === job.id && d.recipient_user_id === optedIn && d.channel === 'email' && d.status === 'pending' && d.attempt_count === 0,
+        'expected an unclaimed email row for the opted-in pick');
+    }
+  }
+}
+
+// Installed only after the standalone preflight and seed. `rest` is already bound to loopback.
+export function draftEmailProbe(rest, owned, players) {
+  if (!owned.archiveLane || owned.weekendLane || owned.rulesLane) return;
+  const scope = { tournamentId: owned.tournamentId, actorIds: owned.actors.map(a => a.id), optedOut: players[2].id, optedIn: players[3].id };
+  const jobs = () => rest('notification_jobs', { tournament_id: eq(scope.tournamentId),
+    select: 'id,tournament_id,notification_type,source_type,source_id,recipient_user_id,status,deliveries:notification_deliveries(job_id,recipient_user_id,channel,status,attempt_count)' });
+  return async () => {
+    const before = await jobs();
+    checkDraftEmailQueue(before, scope, 'queued');
+    // The RPC has a limit, not a tournament argument. Refuse even one queued ID
+    // outside the two picks and this fixture's signup notices. Never claim or dispatch.
+    const other = await rest('notification_jobs', { status: 'eq.queued', id: `not.${inList(before.map(j => j.id))}`, select: 'id', limit: '1' });
+    check(Array.isArray(other) && other.length === 0, 'refusing expansion with unrelated queued work');
+    await rest('rpc/expand_notification_jobs', {}, { method: 'POST', body: { target_limit: before.length } });
+    const after = await jobs();
+    checkDraftEmailQueue(after, scope, 'expanded');
+    check(before.length === after.length && before.every(j => after.some(a => a.id === j.id && a.source_id === j.source_id && a.notification_type === j.notification_type)),
+      'expanded rows must be the same jobs created by the fixture');
+  };
+}
 
 function readbacks(rest, roots, actors) {
   const { tournamentId, courseId, teeId } = roots;
@@ -189,7 +233,8 @@ async function seed(api, owned, password) {
     && Number(tee.rating) === 72 && tee.slope === 113 && tee.rating_par === 72 && tee.par === 72 && tee.yardage === 6300
     && holes.length === 18 && holes.every((h,i) => h.hole_number === i+1 && h.stroke_index === i+1 && h.par === 4 && h.yardage === 350), 'incomplete rated tee');
   if (owned.matchupsLane) Object.assign(read, matchupReadbacks(api, actors));
-  return { archiveLane: owned.archiveLane, weekendLane: owned.weekendLane, rulesLane: owned.rulesLane && !owned.matchupsLane,
+  return { expandAndVerifyDraftEmails: draftEmailProbe(rest, owned, players),
+    archiveLane: owned.archiveLane, weekendLane: owned.weekendLane, rulesLane: owned.rulesLane && !owned.matchupsLane,
     matchupsLane: owned.matchupsLane, control: owned.control, organizer, players, captains: { blue: players[0], white: players[1] }, member: players[2], tournament, course, tee, read };
 }
 

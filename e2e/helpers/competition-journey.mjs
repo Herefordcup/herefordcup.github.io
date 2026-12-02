@@ -1,8 +1,9 @@
 import { expect } from '@playwright/test';
 import { isDeepStrictEqual as same } from 'node:util';
+import { assertDisposableSupabaseUrl } from '../../scripts/e2e/safety.mjs';
 
-// Browser writes only. Independent reads use the signed-in member's SDK client
-// or the fixture's narrowly scoped read-only hooks; no key or JWT is returned.
+// Members and organizers write through the UI. Their independent reads use
+// their signed-in SDK; only the isolated fixture expands and inspects the queue.
 const check=(condition,label)=>expect(Boolean(condition),label).toBe(true);
 const wait=(label,fn)=>expect.poll(fn,{message:label,timeout:15_000}).toBe(true);
 const named=(root,name)=>root.getByRole('button',{name,exact:true});
@@ -12,11 +13,39 @@ async function read(page,feature,id){
   return page.evaluate(async({feature,id})=>{
     const {getSupabase}=await import('/src/supabase.js?v=weekend-flow-1');
     const endpoints={draft:['get_captain_draft',{target_tournament_id:id}],pairs:['get_pair_scramble_cards',{p_tournament_id:id}],
-      skills:['get_skills_contests',{target_tournament_id:id}],points:['get_competition_totals',{target_tournament_id:id}]};
+      skills:['get_skills_contests',{target_tournament_id:id}],points:['get_competition_totals',{target_tournament_id:id}],
+      draftEmail:['get_notification_preferences',{target_tournament_id:id}]};
     const {data,error}=await (await getSupabase()).rpc(...endpoints[feature]);
     if(error) throw new Error(`Member ${feature} readback failed (${error.code||'unknown'}).`);
-    return data;
+    return feature==='draftEmail' ? data?.draft_pick_email_enabled : data;
   },{feature,id});
+}
+export async function saveDraftPickEmails(page,id,enabled,apiUrl=process.env.E2E_SUPABASE_URL){
+  const endpoint=assertDisposableSupabaseUrl(apiUrl)+'/rest/v1/rpc/save_email_notification_preferences';
+  const url=new URL(page.url());
+  check(url.origin==='http://127.0.0.1:4173' && url.pathname==='/portal.html','draft preferences require the disposable member portal');
+  await page.bringToFront();
+  const nav=page.locator('#memberNav'); await named(nav,'More').click();
+  const form=page.locator('#moreView #notificationPreferencesForm');
+  const choice=form.getByRole('checkbox',{name:/^Draft pick emails\b/});
+  check(await choice.count()===1 && await choice.getAttribute('name')==='draftPickEmailEnabled','one labeled draft email checkbox');
+  check(await form.locator('input,select,textarea,button').evaluateAll(controls=>{
+    const settings=controls.filter(c=>c.type!=='submit');
+    return settings.length+1===controls.length && new Set(settings.map(c=>c.name)).size===settings.length && settings.every(c=>
+      c.type==='checkbox' && ['remindersEnabled','scheduleUpdatesEnabled','newMemberAdminEnabled','draftPickEmailEnabled'].includes(c.name));
+  }),'no phone, verification, consent or channel picker in Notifications');
+  await wait('draft pick emails start enabled for a fresh golfer',()=>choice.isChecked());
+  await choice.setChecked(enabled);
+  const [reply]=await Promise.all([page.waitForResponse(r=>r.url()===endpoint && r.request().method()==='POST'),named(form,'Save notification settings').click()]);
+  let acknowledged=false;
+  try {
+    const posted=reply.request().postDataJSON();
+    acknowledged=reply.ok() && posted?.target_tournament_id===id && posted.target_draft_pick_email_enabled===enabled
+      && (await reply.json())?.draft_pick_email_enabled===enabled;
+  } catch { /* Do not include an unexpected request or response body in the report. */ }
+  check(acknowledged,'the email preference save acknowledged the requested choice');
+  check(await read(page,'draftEmail',id)===enabled,'member preference readback did not match the saved choice');
+  await named(nav,'Home').click();
 }
 async function member(page,key){
   await page.bringToFront();
@@ -159,7 +188,12 @@ export async function verifyPublicSkillsAwards(page,results) {
 }
 export async function playCompetitionWeekend(f,p){
   check(f.archiveLane,'mutation journey requires its own empty disposable stack');
-  await draft(f,p);const nines=await score(f,p);const awards=await contests(f,p);
+  await saveDraftPickEmails(p.member,f.tournament.id,false);
+  await saveDraftPickEmails(p.partner,f.tournament.id,true);
+  await draft(f,p);
+  await f.expandAndVerifyDraftEmails();
+  console.log('Draft alerts verified: two targeted jobs, one pending email for the opted-in pick; no other recipient or channel. Nothing was sent.');
+  const nines=await score(f,p);const awards=await contests(f,p);
   const totals=await read(p.member,'points',f.tournament.id);check(same(totals,{blue:3,white:4,event_count:3,pending_count:0}),'confirmed total: Blue 3, White 4');
   await p.member.bringToFront();await named(p.member.locator('#memberNav'),'Home').click();
   await wait('member Home matches independent Cup calculation',async()=>same(await p.member.locator('#cupScorePreview strong').allTextContents(),['3','4']));

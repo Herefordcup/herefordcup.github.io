@@ -1,101 +1,35 @@
-# Hereford Cup notification setup
+# Hereford Cup email notifications
 
-Email sends through a dedicated free Gmail account by Google Apps Script. Draft-pick SMS is dispatched server-side through a Twilio Messaging Service and remains disabled unless `NOTIFICATION_SMS_ENABLED=true`. It does not require a Gmail app password or 2-Step Verification. Google currently limits consumer Apps Script accounts to 100 email recipients per day.
+Members manage their email under **Portal → More → Notifications**. Check **Draft pick emails** to receive an email when a captain picks you, or uncheck it and select **Save notification settings**. Saving changes a preference; it does not send a test message. The reminder and schedule-change checkboxes are independent. Active tournament administrators also have a new-member alert checkbox.
 
-## Architecture
+The sender is the existing dedicated Gmail account, using Google Apps Script `MailApp`. No paid messaging service, phone number, verification code or Gmail app password is required. Google lists a consumer Apps Script quota of **100 email recipients per day** ([current quotas](https://developers.google.com/apps-script/guides/services/quotas)). This is a recipient limit shared by the account, not unlimited delivery.
 
-1. Migration `017_member_email_notifications.sql` creates member preferences, logical notification jobs, per-recipient delivery tracking, and database triggers. Migration `018_membership_approval.sql` changes the new-member trigger to queue an approval request when an ordinary account receives a pending membership.
-2. Approval-request jobs resolve every current active tournament administrator when the worker claims the job. No administrator address is hard-coded.
-3. Existing and future matches and itinerary activities receive reminder jobs scheduled 12 hours before `starts_at`.
-4. Material schedule changes and cancellations enqueue immediate jobs.
-5. The `process-notifications` Edge Function claims due deliveries with the service role and resolves each recipient address from Supabase Auth. Addresses are never stored in public notification tables or returned to the browser.
-6. A one-minute Apps Script trigger dispatches any eligible SMS independently, then securely claims email messages, sends them with `MailApp`, and acknowledges each result.
-7. Migration `059_draft_pick_notification_channels.sql` atomically queues one targeted job per successful captain pick, defaults existing members to email, expands Email/Text/Both into channel-pinned deliveries, and does not backfill old picks.
-8. `twilio-webhooks` validates Twilio signatures and records provider acceptance, delivery, failure, and opt-out status. Only `delivered` sets `delivered_at`.
+## What gets sent
 
-## Required server configuration
+- A successful captain pick creates one job for the selected golfer, not the roster. A retry or reopening the draft does not create another alert for that pick. Old picks are not replayed.
+- Active members can receive match and activity reminders 12 hours before the start, and notices for material schedule changes and cancellations.
+- A pending membership request notifies eligible active administrators of the same tournament. The recipients are not hard-coded.
+- Recipient addresses are resolved from Supabase Auth only by the protected email processor. Do not copy addresses into public tables, browser code, logs, screenshots or issues.
 
-Apply migrations `017_member_email_notifications.sql`, `018_membership_approval.sql`, and forward-only `059_draft_pick_notification_channels.sql` in order before deploying browser assets that use notification channels.
+## Upgrading the existing sender
 
-Deploy both `supabase/functions/process-notifications/index.ts` and `supabase/functions/twilio-webhooks/index.ts` with JWT verification disabled. Each function performs its own authentication; `supabase/config.toml` records this setting.
+Keep the current Gmail account, Apps Script project, time trigger and worker secret. Apply the repository's migrations in order, including `060_email_only_notifications.sql`; do not rerun or edit the already deployed `059` migration. **Email** and **Both** keep draft emails; **Off** and **Text only** do not receive draft emails unless the member turns them on. Members without a saved choice keep the existing email default. Other email preferences are unchanged. Retiring texting does not delete Supabase Auth phone numbers or resend old alerts.
 
-Configure these Supabase Edge Function secrets without putting their values in source control, SQL, browser code, logs, or chat:
+The protected production workflow applies migrations, replaces the retired `twilio-webhooks` endpoint with a static HTTP 410, deploys `process-notifications`, checks email health, and then publishes the portal. The retired endpoint does not read or process callback data. No provider settings are required. The former worker's authenticated `dispatch_sms` request is a no-op so its next email claim still works. The current worker skips that extra request. Changing the repository does not replace code inside Apps Script; update only the dedicated **Hereford Cup Notifications** project when convenient, not a separate **Untitled project**. Leave the existing trigger in place.
 
-- `SUPABASE_SERVICE_ROLE_KEY`
-- `NOTIFICATION_WORKER_SECRET` — a random value of at least 32 characters
-- `NOTIFICATION_SMS_ENABLED` — keep `false` until every SMS rollout gate passes
-- `NOTIFICATION_SMS_ALLOWED_USER_IDS` — comma-separated controlled user UUIDs; use `*` only for an explicitly approved roster-wide rollout
-- `NOTIFICATION_SMS_NOT_BEFORE` — a valid ISO timestamp; jobs created before this cutover are failed without contacting Twilio, even if expanded later
-- `TWILIO_ACCOUNT_SID`
-- `TWILIO_API_KEY_SID` and `TWILIO_API_KEY_SECRET` — a restricted server-side API key
-- `TWILIO_MESSAGING_SERVICE_SID` — with Advanced Opt-Out configured for STOP/START
-- `TWILIO_AUTH_TOKEN` — used only to validate webhook signatures
-- `TWILIO_STATUS_CALLBACK_URL` — exactly `${SUPABASE_URL}/functions/v1/twilio-webhooks`; no trailing slash, raw `?` or `#`, query, fragment, alternate host, or alternate path is accepted
+If the previous SMS sender was ever enabled, pause its time trigger and let any in-flight execution finish before cutover. Do not use the old database pause command to drain it: that version can create email fallbacks. If the upgrade reports a busy lock, wait for the worker and retry the deployment instead of forcing the migration. Restore one email trigger after deployment if you paused it. Already accepted provider requests cannot be recalled.
 
-`SUPABASE_URL` is supplied automatically by Supabase.
+## Setting up a new sender only
 
-## Supabase Auth phone verification
+1. Deploy the reviewed `process-notifications` Edge Function. It authenticates requests via `x-notification-secret`; `supabase/config.toml` disables gateway JWT verification for this worker. `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` belong in the trusted function runtime, never in the browser or Apps Script.
+2. Configure `NOTIFICATION_WORKER_SECRET` privately in Supabase and in the GitHub `production` environment for the protected health check. For a new installation, use a random value of at least 32 characters. Use the same value in the sender's Script Properties. Do not print or paste the value into chat, screenshots or source control. Health and production readiness do not send mail.
+3. Sign in to Apps Script as the intended sender. Put the reviewed `google-apps-script/notification-worker.gs` in a standalone project named **Hereford Cup Notifications**. In **Project Settings → Script properties**, set `SUPABASE_NOTIFICATION_FUNCTION_URL` to the canonical function URL and `NOTIFICATION_WORKER_SECRET` to the matching value. Leave `SENT_DELIVERY_IDS` alone; it prevents repeats after delayed acknowledgements.
+4. If there is no existing trigger, run `installNotificationTrigger` once and personally review Google's permission prompt. Verify **Triggers** lists **one** time-driven `runNotificationWorker`, every minute. Do not deploy the script as a public web app. To stop sending, remove that trigger or use `removeNotificationTrigger`; queued history remains.
 
-Outbound Twilio credentials do not configure phone ownership verification. In Supabase Dashboard → Authentication → Providers → Phone, enable and configure a supported phone provider and its SMS credentials. Configure the OTP template, expiry, and rate limits, then prove `auth.updateUser({ phone })` and `verifyOtp({ phone, token, type: 'phone_change' })` with the one controlled account before exposing Text or Both. Keep the phone provider disabled in the portal until that OTP path works; never treat a manually entered number as verified.
+## Checking delivery safely
 
-The browser receives only verified/masked state. It cannot write SMS consent fields, clear provider suppressions, or bypass the server-side kill switch and rollout gates.
+Use the disposable competition journey and offline worker tests before release. They verify who would receive a draft alert without contacting a mailbox. A green health check, a queued row, and an email in a recipient's inbox are three different things.
 
-## Google Apps Script setup
+If a live delivery test is separately approved, agree on one controlled recipient and one labeled test message. Do not edit the live schedule, make a real draft pick, send to the roster, or manually drain the general worker queue. Use a single targeted email delivery and its unique test ID, let the existing trigger process it, then verify both that same row (`sent`, `sent_at` populated) and receipt in the intended inbox. If receipt is uncertain, check the original delivery before trying again.
 
-1. While signed in to the dedicated sender Gmail account, create a standalone project at `https://script.google.com/` named `Hereford Cup Notifications`.
-2. Replace the starter script with the reviewed `google-apps-script/notification-worker.gs` worker.
-3. Before enabling SMS, confirm the reviewed Google Apps Script worker is updated in Apps Script and verified to call `dispatch_sms` before the email `claim` action. An older deployed script is a release blocker even when the repository copy is correct.
-4. In Project Settings → Script properties, add:
-   - `SUPABASE_NOTIFICATION_FUNCTION_URL` = the deployed `process-notifications` function URL
-   - `NOTIFICATION_WORKER_SECRET` = the same protected value configured in Supabase
-5. Select `installNotificationTrigger` and click Run.
-6. The Gmail account owner must personally review and approve Google's permission screen. The script needs permission to call the Edge Function and send Hereford Cup email.
-7. Verify the Triggers page shows `runNotificationWorker` on a one-minute time trigger, then run it once with SMS disabled and confirm email claiming still follows the coordinated pause call.
-
-Do not deploy the script as a public web app. It runs only as an owner-authorized time trigger.
-
-## Controlled production test
-
-Do not test by emailing the roster. In the Supabase SQL editor:
-
-1. Insert one `notification_jobs` row with `status = 'expanded'` and a unique test idempotency key.
-2. Insert one `notification_deliveries` row for the designated administrator's existing Supabase user ID.
-3. Run `runNotificationWorker` once from Apps Script.
-4. Verify exactly one Gmail message arrived at the controlled recipient.
-5. Read back the exact delivery row and confirm `status = 'sent'`, `attempt_count = 1`, `sent_at is not null`, and `last_error is null`.
-6. Delete only the controlled test job; its delivery cascades. Never delete live delivery history.
-
-Then validate one job of each email type in a non-roster test path: new member, reminder boundary, schedule change, and cancellation. Confirm idempotency by rerunning the worker and observing no duplicate email.
-
-## Controlled SMS rollout
-
-Do not enable roster-wide SMS based on an API `2xx`, `queued`, or `sent` response. Those prove provider acceptance, not handset delivery.
-
-1. Complete sender registration and configure the Messaging Service, its Advanced Opt-Out STOP/START behavior, and the exact callback URL.
-2. Configure the private database rollout with the service-only `configure_notification_sms_rollout(enabled, allow_all, allowed_user_ids)` RPC. Keep it disabled by default; enable either an explicit private user allowlist or an explicitly approved allow-all, never an implicit roster rollout. The browser receives only `sms_rollout_available`, not the allowlist.
-3. Set the Edge `NOTIFICATION_SMS_ALLOWED_USER_IDS` to the same controlled scope and set `NOTIFICATION_SMS_NOT_BEFORE` to the approved test cutover. Database rollout eligibility and the Edge allowlist must both be configured; neither replaces the other. This prevents roster sends and prevents an old allowed-user backlog from flushing.
-4. Verify that controlled user's phone through the Supabase Auth OTP flow and save explicit transactional-SMS consent through the portal.
-5. Confirm the authenticated `health` action reports `ready: true`, `emailReady: true`, `smsConfigured: true`, and `smsEnabled: false` before changing the kill switch. If SMS is enabled with any missing Twilio, callback-authentication, allowlist, or cutover setting, `ready` must be false and deployment readiness must fail.
-6. Confirm the reviewed Google Apps Script worker has been updated and verified, then set `NOTIFICATION_SMS_ENABLED=true` only for the controlled test window and run one draft-pick delivery.
-7. Require all three proofs: Twilio reports `delivered`, the exact database delivery has `status='delivered'` and `delivered_at is not null`, and the designated handset received the text.
-8. Re-run the worker and confirm no second Twilio message was created. Treat timeout-after-transmission as `unknown`; reconcile it manually rather than retrying.
-9. Ending the controlled test requires both controls off: set `NOTIFICATION_SMS_ENABLED=false`, invoke `dispatch_sms` once so the Edge worker calls the service-only pause RPC, and explicitly verify `configure_notification_sms_rollout(false, false, '{}'::uuid[])` has left database availability off. Do not leave database SMS availability enabled. Error `21610` durably suppresses the exact normalized destination used for that delivery across users, profile recreation, tournaments, and later confirmation timestamps; error `21614` fails or suppresses only that delivery and is not STOP.
-
-Actual provider delivery and handset receipt proof remain external to source and credential-free tests.
-
-## Operational START clearance
-
-A same-phone STOP remains blocked through re-verification, profile recreation, or cross-account reuse. STOP opts the handset out; START alone does not resume Hereford Cup texts. After Twilio records an explicit START for the same handset, an organizer using the service role must call `clear_sms_suppression_after_provider_start(phone_e164)` with that exact normalized E.164 destination. The member must then explicitly re-consent in the portal. Do not expose this clearance RPC to the browser, do not return the phone from browser RPCs, and do not clear suppression from a preference save.
-
-## Operational behavior
-
-- Missing preference rows default to all email categories enabled.
-- Members can change settings under Portal → More → Notifications.
-- New-member alerts apply only to active tournament administrators.
-- Reminder and schedule messages apply only to active tournament members.
-- Failed sends retry with backoff up to five attempts.
-- Processing claims become retryable after 15 minutes.
-- Apps Script remembers recently sent delivery IDs before acknowledgement to reduce duplicates if acknowledgement fails.
-- If the Gmail daily quota is exhausted, the worker claims nothing until quota is available again.
-
-To stop SMS immediately without stopping email, set `NOTIFICATION_SMS_ENABLED=false` and run the worker once; `dispatch_sms` calls `pause_notification_sms_rollout()` before the Apps Script proceeds to email claim, suppressing pending SMS and creating channel-unique email fallbacks. Verify the masked portal RPC reports SMS unavailable. To stop all notification sending, delete the Apps Script time trigger or run `removeNotificationTrigger`; queued jobs and delivery history remain intact.
+The worker checks the remaining quota before claiming, so pending mail waits when the quota is zero. A script lock prevents overlapping runs; saved recent delivery IDs reduce duplicates if acknowledgement fails. Failed deliveries retry with backoff up to five attempts. A stale processing claim may be retried after 15 minutes. A message already handed to a provider cannot be recalled.
