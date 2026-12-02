@@ -29,7 +29,7 @@ async function openPage(t, { width = 390, feed = { tournament, events, matches: 
     if (url.pathname === '/src/supabase.js') return route.fulfill({ contentType: 'text/javascript', body: `
       export const loadLegacyArchive = async () => [];
       export const loadPublicTournamentPreview = async () => ${feed === 'unavailable' ? '{ throw Error("unavailable"); }' : `(${JSON.stringify(feed)})`};` });
-    if (!/^\/(index\.html|styles\.css|src\/[\w-]+\.js|assets\/icon\.svg)$/.test(url.pathname)) return route.abort();
+    if (!/^\/(index\.html|styles\.css|itinerary-tee-times\.css|src\/[\w-]+\.js|assets\/icon\.svg)$/.test(url.pathname)) return route.abort();
     return route.fulfill({ path: fileURLToPath(new URL(`..${url.pathname}`, import.meta.url)) });
   });
   await page.goto(`${origin}/index.html`);
@@ -88,6 +88,35 @@ test('Thursday shows DAY 1 · OPTIONAL on the day line, above the date, without 
   await optional.click();
   await expect(optional).toHaveAttribute('aria-selected', 'true');
   await expect(card('Thursday dinner')).toBeVisible();
+});
+
+test('public tee-time cards show only the five distinct Eastern starts in compact columns', async t => {
+  const golf = { eventType: 'golf', isCompetitive: false, publicDetails: 'Optional, non-competition round.', timePrecision: 'exact' };
+  const friday = events[2];
+  const feed = { tournament, matches: [], events: [friday, events[1],
+    { ...golf, title: 'Tobacco Road', course: 'Tobacco Road Golf Club', startsAt: '2027-03-18T18:12:00Z', teeTimes: ['2027-03-18T18:12:00Z','2027-03-18T18:24:00Z','2027-03-18T18:36:00Z'] },
+    { ...golf, title: 'The Matchbox', course: 'Tobacco Road’s 12-hole par-3 course.', startsAt: '2027-03-18T15:52:00Z', teeTimes: ['2027-03-18T15:52:00Z','2027-03-18T20:32:00Z'] },
+  ] };
+  const page = await openPage(t, { width: 320, feed });
+  const guide = page.locator('#itinerary'), cards = guide.getByRole('article');
+  for (const width of [320,1280]) {
+    await page.setViewportSize({ width, height: 900 });
+    assert.deepEqual(await cards.locator('.itinerary-details strong').allTextContents(), ['The Matchbox','Tobacco Road','Thursday dinner']);
+    for (const [i, times] of [['11:52 AM','4:32 PM'],['2:12 PM','2:24 PM','2:36 PM']].entries()) {
+      const card = cards.nth(i), column = card.locator('.itinerary-time');
+      assert.deepEqual(await column.locator('li').allTextContents(), times, 'one plain clock on each row');
+      const clocks = column.locator('li time');
+      assert.deepEqual(await clocks.allTextContents(), times);
+      assert.ok(await clocks.evaluateAll(els => els.every((el,i) => el.dateTime && parseFloat(getComputedStyle(el).fontSize) >= 14 && parseFloat(getComputedStyle(el).fontSize) < parseFloat(getComputedStyle(el.closest('article').querySelector('strong')).fontSize) && (!i || el.getBoundingClientRect().top >= els[i-1].getBoundingClientRect().bottom - 1))));
+      assert.ok(await card.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+      await expect(card).toContainText('Optional, non-competition round.');
+    }
+    await expect(cards.first()).toContainText('Golf · Tobacco Road’s 12-hole par-3 course.');
+    await expect(guide).not.toContainText(/Time TBD|11:12|Confirmed|Gilbert|foursome|players|Preview only/i);
+  }
+  await guide.getByRole('tab', { name: /Fri/ }).click();
+  assert.equal(await cards.count(), 1);
+  await expect(cards.locator('.itinerary-time')).toHaveText('8:00–8:32 AM');
 });
 
 test('published pairings remain visible without attendance labels, private notes or unpublished lineups', async t => {

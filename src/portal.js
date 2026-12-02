@@ -6,7 +6,7 @@ import { summarizeLeagueStats, summarizePlayerStats } from './stats.js';
 import { matchStrokeRule, playerMatchStrokes } from './match-results.js?v=cup-rules-2027-1';
 import { assertRoundAssignment, holeNumbersForRound, mergePersistedScores, unsavedScoreRows } from './round-entry.js?v=round-holes-1';
 import { commentaryForMatch, formatHomeDate, formatHomeDateRange, formatMatchupPlayers, orderHomeMatches } from './home.js?v=itinerary-1';
-import { renderMemberItinerary } from './member-itinerary.js?v=portal-itinerary-days-1';
+import { renderMemberItinerary } from './member-itinerary.js?v=itinerary-tee-times-1';
 import { installWeekendNext } from './weekend-next.js?v=cup-play-1';
 import { installCupMatchups } from './cup-matchups.js?v=skills-result-1';
 import { initialCupResults, nativeCupPoints, readCupResults } from './cup-standings.js?v=cup-play-1';

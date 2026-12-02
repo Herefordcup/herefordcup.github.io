@@ -301,10 +301,10 @@ test('Past Trips cache-busts every changed scorecard dependency', async () => {
   assert.match(pastTripsHtml, /src="src\/past-trips\.js\?v=email-notices-1"/);
   assert.match(pastTripsScript, /from '\.\/supabase\.js\?v=email-notices-1'/);
   assert.match(pastTripsScript, /from '\.\/legacy\.js\?v=skills-place-archive-1'/);
-  assert.match(indexHtml, /src="src\/app\.js\?v=public-booking-2"/);
+  assert.match(indexHtml, /src="src\/app\.js\?v=itinerary-tee-times-1"/);
   assert.match(appScript, /from '\.\/supabase\.js\?v=email-notices-1'/);
   assert.match(appScript, /from '\.\/legacy\.js\?v=skills-place-archive-1'/);
-  assert.match(portalHtml, /src="src\/portal\.js\?v=email-notices-1"/);
+  assert.match(portalHtml, /src="src\/portal\.js\?v=itinerary-tee-times-1"/);
   const portalScript = await readFile(new URL('src/portal.js', root), 'utf8');
   assert.match(portalScript, /from '\.\/supabase\.js\?v=email-notices-1'/);
   assert.match(portalScript, /from '\.\/member\.js\?v=member-role-1'/);

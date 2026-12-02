@@ -1,5 +1,6 @@
 import { formatMatchStatus } from './scoring.js';
 import { formatHomeDate, formatItineraryTime, formatPublicPoints, groupPublicSchedule, hasPublishedPublicPairings } from './home.js?v=itinerary-1';
+import { teeTimeColumn } from './itinerary-tee-times.js?v=itinerary-tee-times-1';
 import { loadLegacyArchive, loadPublicTournamentPreview } from './supabase.js?v=email-notices-1';
 import { renderLegacyWinners } from './legacy.js?v=skills-place-archive-1';
 
@@ -89,7 +90,8 @@ function matchCard(match, index) {
 
 function itineraryCard(event) {
   const card = element('article', 'itinerary-card');
-  const time = element('div', 'itinerary-time', formatItineraryTime(event.startsAt, event.endsAt, event.timePrecision));
+  const time = teeTimeColumn(event.title, event.teeTimes)
+    ?? element('div', 'itinerary-time', formatItineraryTime(event.startsAt, event.endsAt, event.timePrecision));
   const details = element('div', 'itinerary-details');
   details.append(element('strong', '', event.title));
   const context = [formatName(event.eventType), event.course].filter(Boolean).join(' · ');
