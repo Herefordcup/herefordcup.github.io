@@ -131,8 +131,8 @@ function renderTabs(tournament) {
       && group.date === '2027-03-18';
     const dateLabel = formatHomeDate(group.date, { weekday: 'short' });
     tab.append(
-      element('span', '', `DAY ${index + 1}`),
-      document.createTextNode(optionalThursday ? `${dateLabel} · Optional` : dateLabel),
+      element('span', '', `DAY ${index + 1}${optionalThursday ? ' · OPTIONAL' : ''}`),
+      document.createTextNode(dateLabel),
     );
     tab.addEventListener('click', () => {
       activeDate = group.date;
