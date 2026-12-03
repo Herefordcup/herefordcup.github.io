@@ -177,13 +177,98 @@ test('standalone runner preserves Friday, qualifying podium and no-points cancel
   assert.deepEqual(await archive(),snap);
 });
 
+// Exercise the hosted readback checker in Chrome, not a substitute for the signed-in journey.
+// A historical pick can move sides; an active teammate need not have been in the draft pool.
+test('ordinary Cup readback requires visible counts, current members and only their matching captain badges', async t => {
+  const { observerRostersVisible } = await import('../e2e/helpers/cup-rosters.mjs');
+  assert.equal(typeof observerRostersVisible, 'function', 'the hosted observer must verify the open roster, not a draft turn');
+  const { chromium } = await import('@playwright/test');
+  const browser = await chromium.launch({channel:'chrome'}); t.after(() => browser.close());
+  const page = await browser.newPage();
+  const board = {roster:[{id:'a',name:'Blue lead',team:'cardinal'},{id:'b',name:'Not drafted',team:'cardinal'},
+    {id:'c',name:'White lead',team:'silver'},{id:'d',name:'Current name',team:'silver'},{id:'e',name:'Unassigned',team:null}],
+    entries:[{id:'a',is_captain:true,side:'cardinal'},{id:'c',is_captain:true,side:'silver'},
+      {id:'d',name:'Old name',is_captain:false,side:'cardinal'}]};
+  const row = (name,captain=false) => `<li><span class="cup-roster-name">${name}</span>${captain ? '<span class="cup-roster-captain">Captain</span>' : ''}</li>`;
+  const col = (side,rows) => `<section data-roster-side="${side}"><h3>Team ${side==='cardinal'?'Blue':'White'}</h3><span data-roster-count>2 players</span><ul>${rows}</ul></section>`;
+  const markup = `<section id="cupView"><section id="cupStandings"></section><section id="cupTeamRosters"><h2>Team Rosters</h2>${col('cardinal',row('Not drafted')+row('Blue lead',true))}${col('silver',row('Current name')+row('White lead',true))}</section><details hidden id="cupCaptainTools" data-competition-member="draft"><summary>Captain tools</summary></details></section>`;
+  const check = () => observerRostersVisible(page,board);
+  await page.setContent(markup); assert.equal(await check(),true);
+  const withScore = '<section id="cupStandings"><div id="cupStandingsScore"><span>Blue</span><strong>0</strong><span>White</span><strong>0</strong></div></section>';
+  const grid = '<style>#cupTeamRosters,#cupStandingsScore{display:grid;grid-template-columns:1fr 1fr}#cupTeamRosters h2{grid-column:span 2}#cupStandingsScore strong{grid-row:2}</style>';
+  await page.setContent(grid + markup.replace('<section id="cupStandings"></section>',withScore));
+  assert.equal(await observerRostersVisible(page,board,true),true,'canonical fixture has visible standings and aligned rosters');
+  await page.locator('#cupStandings').evaluate(n=>n.hidden=true);
+  assert.equal(await observerRostersVisible(page,board,true),false,'a hidden canonical score cannot establish the under-score layout');
+  await page.locator('#cupStandings').evaluate(n=>n.hidden=false);
+  await page.locator('#cupStandingsScore strong').last().evaluate(n=>n.textContent='—');
+  assert.equal(await observerRostersVisible(page,board,true),false,'loading is not a displayed White score');
+  await page.locator('#cupStandingsScore strong').last().evaluate(n=>n.textContent='0');
+  await page.locator('[data-roster-side="silver"] h3').evaluate(n=>n.style.marginLeft='20px');
+  assert.equal(await observerRostersVisible(page,board,true),false,'White must align with its own score');
+  for (const [label,damage] of [
+    ['stale count',s=>s.replace('2 players','1 player')], ['count not loaded',s=>s.replace('2 players','—')],
+    ['hidden count',s=>s.replace('data-roster-count','data-roster-count hidden')],
+    ['wrong team',s=>s.replace('data-roster-side="silver"','data-roster-side="cardinal"')],
+    ['wrong team heading',s=>s.replace('Team Blue','Team White')],
+    ['old pick name',s=>s.replace('Current name','Old name')], ['unassigned substitute',s=>s.replace('Not drafted','Unassigned')],
+    ['missing captain',s=>s.replace(row('Blue lead',true),row('Blue lead'))],
+    ['ordinary golfer labeled captain',s=>s.replace(row('Not drafted'),row('Not drafted',true))],
+    ['captain controls offered',s=>s.replace('details hidden','details')],
+    ['legacy draft disclosure still offered',s=>s.replace('<details hidden','<details data-competition-member="draft"><summary>Captain draft</summary></details><details hidden')],
+    ['orphan pick selector',s=>s.replace('<details hidden','<label>Choose player<select><option>Golfer</option></select></label><details hidden')],
+    ['rosters behind disclosure',s=>s.replace('<h2>','<details><summary>Open</summary><h2>').replace('</ul></section></section>','</ul></section></details></section>')],
+  ]) {
+    await page.setContent(damage(markup)); assert.equal(await check(),false,label);
+  }
+  const empty={entries:[],roster:[{id:'e',name:'Unassigned',team:null}]};
+  await page.setContent(markup.replaceAll('2 players','0 players').replace(/<ul>.*?<\/ul>/g,'<ul><li class="cup-roster-empty">No players assigned yet.</li></ul>'));
+  assert.equal(await observerRostersVisible(page,empty),true);
+  await page.locator('[data-roster-count]').first().evaluate(n=>n.textContent='');
+  assert.equal(await observerRostersVisible(page,empty),false,'loading is not zero verified players');
+});
+
+// Real portal and SQL roles through the offline SDK adapter. The ordinary White player
+// was assigned before the draft and is never in its pool; their name must not disappear.
+test('hosted roster checks follow a preassigned observer and a newly named captain in their original Cup tabs', async t => {
+  const { chromium } = await import('@playwright/test');
+  const { createMixedEntryFixture } = await import('../scripts/e2e/mixed-entry-fixture.mjs');
+  const { openMixedPage } = await import('./fixtures/cup-mixed-page.mjs');
+  const { verifyObserverRosters, openCaptainTools, revisitCup } = await import('../e2e/helpers/cup-rosters.mjs');
+  const db=await createMixedEntryFixture(); t.after(()=>db.db.close());
+  const edition=db.tournament, actors=[db.blue,db.white,db.bluePartner,db.whitePartner].map((id,i)=>({id,name:`Local roster player ${i+1}`}));
+  const [blue,white,pick,observer]=actors, fixture={tournament:{id:edition},captains:{blue,white},rulesLane:true};
+  await db.db.query("update tournaments set slug='hereford-cup-2027',edition_year=2027 where id=$1",[edition]);
+  await db.db.query("update tournament_memberships set status='active',role='admin' where tournament_id=$1 and user_id=$2",[edition,db.admin]);
+  await db.db.query('update tournament_memberships set team=null where tournament_id=$1 and user_id=$2',[edition,pick.id]);
+  for(const p of actors) await db.as(p.id,'update profiles set display_name=$2 where id=$1',[p.id,p.name]);
+  const browser=await chromium.launch({channel:'chrome'}); t.after(()=>browser.close());
+  const open=id=>openMixedPage(t,browser,{...db,cup:edition},id,'portal.html',[]);
+  const reader=await open(observer.id), phone=await open(white.id);
+  const before={status:'not_started',cardinal:[blue],silver:[white,observer]};
+  for(const page of [reader,phone]) {await revisitCup(page); await verifyObserverRosters(page,fixture,before);}
+  const original=await reader.evaluateHandle(()=>document); t.after(()=>original.dispose());
+  await db.as(db.admin,"select public.start_captain_draft($1,$2,$3,$4,'silver','alternating')",[edition,blue.id,white.id,[pick.id]]);
+  const tools=await openCaptainTools(phone);
+  await tools.getByLabel('Choose player',{exact:true}).waitFor();
+  await revisitCup(reader); await verifyObserverRosters(reader,fixture,{...before,status:'open'});
+  await db.as(white.id,'select public.pick_captain_draft($1,$2,1)',[edition,pick.id]);
+  await revisitCup(reader);
+  const done=await verifyObserverRosters(reader,fixture,{status:'complete',cardinal:[blue],silver:[white,pick,observer]});
+  assert.ok(!done.entries.some(e=>e.id===observer.id));
+  assert.equal(await reader.evaluate(d=>d===document,original),true);
+  const organizer=await open(db.admin), finished=await openCaptainTools(organizer);
+  const handoff=finished.getByRole('link',{name:'Build Friday pairings',exact:true});
+  await handoff.waitFor(); assert.equal(await handoff.getAttribute('href'),`admin.html?tool=friday&edition=${edition}`);
+});
+
 test('the hosted member readback rejects stale Cup points, a withdrawn winner and a replacement document',async t=>{
   const {memberOutcomeVisible}=await import('../e2e/helpers/rules2027-journey.mjs');
   assert.equal(typeof memberOutcomeVisible,'function','the member phone must verify its displayed result and Cup total together');
   const {chromium}=await import('@playwright/test');const browser=await chromium.launch({channel:'chrome'});t.after(()=>browser.close());
   const page=await browser.newPage(),result={kind:'cradle',id:'cradle-fixture',revision:2,state:'confirmed',places:[{name:'Practice White',side:'silver',points:2.5}]};
   // DOM inputs to the readback verifier, not a substitute for actually posting on the hosted or local database.
-  await page.setContent('<section id="cupView"><div id="cupStandingsScore"><strong>0</strong><strong>2.5</strong></div><details data-competition-member="skills" open><summary>Skills contests</summary><div data-competition-slot="skills"><select name="contest_kind"><option value="cradle">The Cradle</option></select><div data-skills-event="cradle-fixture" data-skills-revision="2"><section data-skills="official"><h3>Confirmed result</h3><ol><li>1st · Practice White · White · 2.5 Cup points</li></ol></section></div></div></details></section>');
+  await page.setContent('<section id="cupView"><div id="cupStandingsScore"><strong>0</strong><strong>2.5</strong></div><details data-competition-member="skills" open><summary>Skills Contests</summary><div data-competition-slot="skills"><select name="contest_kind"><option value="cradle">The Cradle</option></select><div data-skills-event="cradle-fixture" data-skills-revision="2"><section data-skills="official"><h3>Confirmed result</h3><ol><li>1st · Practice White · White · 2.5 Cup points</li></ol></section></div></div></details></section>');
   const doc=await page.evaluateHandle(()=>document);t.after(()=>doc.dispose());
   const check=(e,white)=>memberOutcomeVisible(page,doc,e,{blue:0,white});
   assert.equal(await check(result,2.5),true);
@@ -205,6 +290,8 @@ test('canonical release drives the supported scorecard, exact-row organizer edit
   }
   assert.doesNotMatch(code,/E2E_SERVICE_ROLE_KEY|\.storageState\(|\.attach\(|console\.log\(|\.to(?:HaveText|ContainText|HaveValue|BeVisible)\(/);
   const play=code.slice(code.indexOf('export async function play2027Rules'));
+  assert.match(play,/await verifyObserverRosters\(p\.partner,f,\{status:'not_started'/,'the canonical member sees both empty teams below visible scores');
+  assert.match(play,/await draftFour\(ctx,target\);[\s\S]*?await verifyObserverRosters\(p\.member,f,\{status:'complete'/,'verify the populated teams on a second canonical member screen');
   assert.ok(play.indexOf('await playSkillsOutcomes(')>0 && play.indexOf('await playSkillsOutcomes(')<play.indexOf('await publishFromEditor('),
     'the canonical skills saves must work before the first scheduled match or Friday sheet');
   assert.match(code,/submitAndRead\(page,'record_skills_outcome',\(\)=>button\(form,'Save result'\)\.click\(\)\)/);

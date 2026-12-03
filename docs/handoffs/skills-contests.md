@@ -19,7 +19,7 @@ The archive transaction should take the existing tournament advisory lock, rejec
 
 1. Open **Admin → Tournament tools → Skills contests** or `admin.html?tool=skills`. Choose **Long Drive** or **The Cradle** after it happens. Nothing needs to be scheduled or started.
 2. Select the **winner** by roster name and enter the **Cup points**. The winner starts at 1 point, but the organizer can change it. Second and third are optional; add them only if awarded. Their suggested points are 0.5 each. A blank place earns nothing. A zero-point result still records the winner.
-3. Select **Save result**. Each listed golfer’s award goes to their Cup team. Members read the result in **Cup → Skills contests**; there is no skills scorecard in Play. If a contest was not played, leave it blank.
+3. Select **Save result**. Each listed golfer’s award goes to their Cup team. Members read the result in **Cup → Skills Contests**; there is no skills scorecard in Play. If a contest was not played, leave it blank.
 
 No qualifying entry, yardage, strokes, tee time or decision note is needed to post a new result. An older running contest can use the same form without losing its recorded entries. Correct a confirmed result using the explicit **Reopen for correction** action with a reason before saving the corrected awards. Completed and published trips are read-only.
 

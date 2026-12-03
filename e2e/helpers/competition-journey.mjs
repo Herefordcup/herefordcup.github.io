@@ -1,5 +1,6 @@
 import { expect } from '@playwright/test';
 import { isDeepStrictEqual as same } from 'node:util';
+import { openCaptainTools, revisitCup, submitCaptainPick, verifyObserverRosters } from './cup-rosters.mjs';
 import { assertDisposableSupabaseUrl } from '../../scripts/e2e/safety.mjs';
 
 // Members and organizers write through the UI. Their independent reads use
@@ -12,7 +13,7 @@ const slot=(page,key)=>page.locator(`[data-competition-slot="${key}"]`);
 async function read(page,feature,id){
   return page.evaluate(async({feature,id})=>{
     const {getSupabase}=await import('/src/supabase.js?v=weekend-flow-1');
-    const endpoints={draft:['get_captain_draft',{target_tournament_id:id}],pairs:['get_pair_scramble_cards',{p_tournament_id:id}],
+    const endpoints={pairs:['get_pair_scramble_cards',{p_tournament_id:id}],
       skills:['get_skills_contests',{target_tournament_id:id}],points:['get_competition_totals',{target_tournament_id:id}],
       draftEmail:['get_notification_preferences',{target_tournament_id:id}]};
     const {data,error}=await (await getSupabase()).rpc(...endpoints[feature]);
@@ -68,6 +69,16 @@ async function admin(page,key){
   return key==='completion'?page.locator('#tournamentCompletionForm'):slot(page,key);
 }
 async function draft(f,p){
+  const [blueCaptain,whiteCaptain,bluePartner,whitePartner]=f.players;
+  const complete={status:'complete',cardinal:[blueCaptain,bluePartner],silver:[whiteCaptain,whitePartner]};
+  const priorViewport=p.blue.viewportSize();
+  await p.blue.setViewportSize({width:390,height:844});
+  // Both independent phones are already on Cup before setup. A later real Cup visit
+  // must discover captaincy without reloading the document or seeding a client role.
+  for (const phone of [p.blue,p.white]) {
+    await revisitCup(phone);
+    await verifyObserverRosters(phone,f,{status:'not_started'});
+  }
   // Visit pairs before anyone has a team, then return to the same mounted tool after picks.
   const pair=await admin(p.organizer,'pairs'); await wait('empty pair planner loaded',()=>named(pair,'New match').isVisible());
   const box=await admin(p.organizer,'draft');
@@ -75,18 +86,21 @@ async function draft(f,p){
   await box.locator('summary').filter({hasText:'Participating pool'}).click();
   for(const golfer of f.players.slice(2)) await box.getByRole('checkbox',{name:golfer.name,exact:true}).check();
   await named(box,'Start draft').click(); await has(box,"Pick 1: Blue's turn.");
-  const white=await member(p.white,'draft'); await has(white,"Pick 1: Blue's turn.");
+  const white=await openCaptainTools(p.white); await has(white,"Pick 1: Blue's turn.");
   check(!(await named(white,'Confirm pick').count()),'off-turn captain has no pick control');
-  const blue=await member(p.blue,'draft'); await blue.getByLabel('Choose player',{exact:true}).selectOption(f.players[2].id);
-  await named(blue,'Confirm pick').click(); await has(blue,"Pick 2: White's turn.");
+  const blue=await openCaptainTools(p.blue); await submitCaptainPick(blue,bluePartner); await has(blue,"Pick 2: White's turn.");
   const first=await f.read.memberships(); check(first.find(m=>m.user_id===f.players[2].id)?.team==='cardinal','first pick persisted to membership');
-  await p.white.bringToFront(); await named(white,'Refresh').click();
-  await white.getByLabel('Choose player',{exact:true}).selectOption(f.players[3].id);
-  await named(white,'Confirm pick').click(); await has(white,'Draft complete.');
-  const board=await read(p.member,'draft',f.tournament.id),members=await f.read.memberships();
+  await revisitCup(p.member);
+  await verifyObserverRosters(p.member,f,{status:'open',cardinal:[blueCaptain,bluePartner],silver:[whiteCaptain]});
+  await openCaptainTools(p.white); await named(white,'Refresh').click();
+  await submitCaptainPick(white,whitePartner);
+  await verifyObserverRosters(p.white,f,complete);
+  await revisitCup(p.member);
+  const board=await verifyObserverRosters(p.member,f,complete),members=await f.read.memberships();
   check(board.status==='complete' && board.entries.length===4 && board.version===3,'two separate captains completed one draft');
   check(board.entries.some(e=>e.id===f.players[2].id&&e.pick_no===1&&e.side==='cardinal')&&board.entries.some(e=>e.id===f.players[3].id&&e.pick_no===2&&e.side==='silver'),'member sees exact pick history');
   check(f.players.every((player,i)=>members.some(m=>m.user_id===player.id&&m.role==='player'&&m.status==='active'&&m.team===(i%2?'silver':'cardinal'))),'all four drafted memberships match; captaincy did not promote roles');
+  await p.blue.setViewportSize(priorViewport);
   // Neither session reloads. One made a pick; the other was picked remotely.
   for(const [page,ownTeam] of [[p.white,'White'],[p.member,'Blue']]) {
     await page.bringToFront();const nav=page.locator('#memberNav');await named(nav,'More').click();

@@ -16,6 +16,7 @@
   <link rel="stylesheet" href="draft-board.css?v=weekend-flow-1">
   <link rel="stylesheet" href="weekend-next.css?v=weekend-flow-1">
   <link rel="stylesheet" href="cup-matchups.css?v=cup-play-1">
+  <link rel="stylesheet" href="cup-team-rosters.css?v=cup-rosters-1">
 </head>
 <body class="portal-body">
   <div class="top-rule"></div>
@@ -184,13 +185,30 @@
 
       <section class="member-view" id="cupView" data-view="cup" hidden>
         <div class="view-heading"><p class="eyebrow">MATCH CENTER</p><h2>Cup matches</h2></div>
-        <section class="member-card home-cup-card" id="cupStandings" aria-labelledby="cupStandingsTitle" hidden>
-          <div class="section-kicker" id="cupStandingsTitle">Cup score</div>
-          <div class="cup-score-preview" id="cupStandingsScore"><span>Blue</span><strong>—</strong><b aria-hidden="true">—</b><span>White</span><strong>—</strong></div>
-          <span id="cupStandingsStatus" role="status"></span>
-        </section>
-        <details class="member-card competition-disclosure" name="cup-competition" data-competition-member="draft"><summary><strong>Captain draft</strong><small>Available players, picks and teams</small></summary><div class="competition-tool" data-competition-slot="draft"></div></details>
-        <details class="member-card competition-disclosure" name="cup-competition" data-competition-member="skills"><summary><strong>Skills contests</strong><small>Long drive and Cradle results</small></summary><div class="competition-tool" data-competition-slot="skills"></div></details>
+        <div class="cup-roster-panels">
+          <section class="member-card home-cup-card" id="cupStandings" aria-labelledby="cupStandingsTitle" hidden>
+            <div class="section-kicker" id="cupStandingsTitle">Cup score</div>
+            <div class="cup-score-preview" id="cupStandingsScore"><span>Blue</span><strong>—</strong><b aria-hidden="true">—</b><span>White</span><strong>—</strong></div>
+            <span id="cupStandingsStatus" role="status"></span>
+          </section>
+          <section class="member-card" id="cupTeamRosters" aria-labelledby="cupTeamRostersTitle" hidden>
+            <h2 id="cupTeamRostersTitle">Team Rosters</h2>
+            <p data-roster-status role="status"></p>
+            <button type="button" class="text-button" data-roster-retry hidden>Retry</button>
+            <div class="cup-roster-grid">
+              <section data-roster-side="cardinal" aria-labelledby="cupRosterBlueTitle">
+                <div class="cup-roster-team-head"><h3 id="cupRosterBlueTitle">Team Blue</h3><span data-roster-count></span></div>
+                <ul aria-label="Team Blue players"></ul>
+              </section>
+              <section data-roster-side="silver" aria-labelledby="cupRosterWhiteTitle">
+                <div class="cup-roster-team-head"><h3 id="cupRosterWhiteTitle">Team White</h3><span data-roster-count></span></div>
+                <ul aria-label="Team White players"></ul>
+              </section>
+            </div>
+          </section>
+        </div>
+        <details class="member-card competition-disclosure" id="cupCaptainTools" name="cup-competition" data-competition-member="draft" hidden><summary><strong>Captain draft</strong><small>Available players, picks and teams</small></summary><div class="competition-tool" data-competition-slot="draft"></div></details>
+        <details class="member-card competition-disclosure" name="cup-competition" data-competition-member="skills"><summary><strong>Skills Contests</strong><small>Long drive and Cradle results</small></summary><div class="competition-tool" data-competition-slot="skills"></div></details>
         <div class="member-card" id="cupMatchList"><p class="empty-panel">Pairings will appear after the administrator publishes them.</p></div>
       </section>
 
@@ -245,6 +263,6 @@
     </form>
   </dialog>
 
-  <script type="module" src="src/portal.js?v=itinerary-tee-times-1"></script>
+  <script type="module" src="src/portal.js?v=cup-rosters-1"></script>
 </body>
 </html>

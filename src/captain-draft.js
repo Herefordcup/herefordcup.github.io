@@ -181,6 +181,18 @@ export async function mount(container, ctx) {
   const visible = () => alive && root.isConnected && !document.hidden && (ctx.isVisible?.() ?? true);
   const choosing = () => body.contains(document.activeElement) && Boolean(document.activeElement.closest('form'));
 
+  // An error clears the actionable state. Keep the comparison key until this mount ends.
+  let lastSnapshotKey = null;
+  function recordSnapshot(next, key = JSON.stringify(next)) {
+    const changed = lastSnapshotKey !== null && key !== lastSnapshotKey;
+    lastSnapshotKey = key;
+    if (changed) root.dispatchEvent(new CustomEvent('captain-draft:changed',{
+      bubbles:true,detail:{ tournamentId:event,version:next.version },
+    }));
+    // The member roster may predate even our first successful read. Never broadcast its comparison key.
+    ctx.reconcileDraft?.(ctx.userId, event, key);
+  }
+
   function schedule() {
     if (alive && state?.status==='open' && state.writable) {
       timer ??= setInterval(() => { if (root.isConnected) load({automatic:true}); else cleanup(); },30_000);
@@ -277,7 +289,6 @@ export async function mount(container, ctx) {
   async function save(name,args,success) {
     if (writing || !visible()) return;
     ++epoch; reading=false; // A late background read must not undo the newer write.
-    const previousVersion=state?.version;
     const restoreFocus=body.contains(document.activeElement);
     writing=true; body.inert=true; refresh.disabled=true;
     message.textContent='Saving…';
@@ -301,9 +312,7 @@ export async function mount(container, ctx) {
       if (alive) {
         body.inert=false; refresh.disabled=false; draw(); schedule();
         if (restoreFocus && visible() && document.activeElement===document.body) message.focus({preventScroll:true});
-        if (state && state.version!==previousVersion) root.dispatchEvent(new CustomEvent('captain-draft:changed',{
-          bubbles:true,detail:{ tournamentId:event,version:state.version },
-        }));
+        if (state) recordSnapshot(state);
         await showHandoff();
       }
     }
@@ -319,7 +328,7 @@ export async function mount(container, ctx) {
     try {
       const next = await rpc('get_captain_draft');
       if (!current()) return;
-      const changed = JSON.stringify(next)!==JSON.stringify(state);
+      const key = JSON.stringify(next), changed = key !== lastSnapshotKey;
       let fresh=indexes, warning='';
       // The hub supplies fresh indexes on mount. Unchanged background polls need only the draft snapshot.
       if (!initial && ctx.refreshPlayers && next.status!=='not_started' && (!automatic || changed)) {
@@ -330,7 +339,8 @@ export async function mount(container, ctx) {
       const indexesChanged = next.roster.some(p => fresh.get(p.id)!==indexes.get(p.id));
       indexes=fresh;
       // Do not replace a select, disclosure or focused node for an unchanged read.
-      if (changed || indexesChanged) { state=next; draw(); }
+      if (!state || changed || indexesChanged) { state=next; draw(); }
+      recordSnapshot(next,key);
       if (!automatic || warning) message.textContent=warning;
       await showHandoff();
     } catch (error) {
@@ -342,14 +352,16 @@ export async function mount(container, ctx) {
     }
   }
   refresh.addEventListener('click',() => load());
-  // Both hosts keep this tool mounted. On return, recheck the finished edition and role without polling it.
-  let wasVisible=visible();
+  // Recheck a finished handoff on return, and a member's board when its own disclosure reopens.
+  const memberDisclosure=container.closest('details[data-competition-member="draft"]');
+  let wasVisible=visible(), wasOpen=memberDisclosure?.open;
   function displayChanged() {
-    const now=visible();
+    const now=visible(), open=memberDisclosure?.open, toggled=open!==wasOpen;
+    wasOpen=open;
     if (now===wasVisible) return;
     wasVisible=now;
-    if (!finished(state)) return;
-    if (now) void load({automatic:true});
+    if (!finished(state) && !toggled) return;
+    if (now) void load({automatic:Boolean(state)});
     else { ++epoch; reading=false; handoff.replaceChildren(); }
   }
   const displayObserver=new MutationObserver(displayChanged);

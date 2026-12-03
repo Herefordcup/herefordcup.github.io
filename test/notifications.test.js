@@ -134,6 +134,6 @@ test('members can opt out of draft email without a phone or direct access to del
   assert.match(supabase, /rpc\('save_email_notification_preferences'/);
   assert.doesNotMatch(supabase, /from\('notification_(?:jobs|deliveries)'\)/);
   assert.match(html, /portal\.css\?v=email-notices-1/);
-  assert.match(html, /src\/portal\.js\?v=itinerary-tee-times-1/);
+  assert.match(html, /src\/portal\.js\?v=cup-rosters-1/);
   assert.match(portal, /supabase\.js\?v=email-notices-1/);
 });

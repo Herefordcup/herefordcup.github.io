@@ -168,6 +168,19 @@ function cupFixture() {
   return state;
 }
 const visit = (view, name) => view.nav.getByRole('button',{name,exact:true}).click();
+
+test('a teammate follows the Home shortcut to both current rosters, not the captain’s board', async t => {
+  const state=cupFixture();
+  state.draft={...draft,status:'open',next_side:'cardinal',version:1,can_close:false,
+    entries:[{id:partner,side:'cardinal',is_captain:true},{id:state.draft.roster[2].id,side:'silver',is_captain:true}]};
+  const view=await openHome(t,state), roster=view.page.getByRole('region',{name:'Team Rosters',exact:true});
+  await view.home.getByRole('button',{name:'View team rosters',exact:true}).click();
+  await expect(roster.getByRole('heading',{name:'Team Rosters',exact:true})).toBeFocused();
+  await expect(roster.locator('[data-roster-side="cardinal"] .cup-roster-name')).toHaveText(['Partner','Golfer']);
+  await expect(roster.locator('[data-roster-side="silver"] .cup-roster-name')).toHaveText(['Opponent','Other opponent']);
+  await expect(view.page.locator('#cupCaptainTools')).toBeHidden();
+  assert.deepEqual(mutations(view),[]);
+});
 const matchup = (page,id) => page.locator(`#cupMatchups [data-cup-match-id="${id}"]`);
 async function noPlayerSetup(page) {
   const play=page.locator('#scoreView');
