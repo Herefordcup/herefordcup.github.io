@@ -7,6 +7,8 @@ import { readFile } from 'node:fs/promises';
 const root=new URL('../',import.meta.url), rules='cup-rules-2027-1', play='cup-play-1';
 const skills='skills-result-1', notifications='email-notices-1';
 const teeTimes='itinerary-tee-times-1';
+const rosterKey='cup-rosters-1';
+const rosterAssets=new Set(['src/portal.js','src/cup-team-rosters.js','src/weekend-next.js','src/competition-hub.js','src/cup-matchups.js','src/captain-draft.js','src/admin.js']);
 const teeTimeAssets=new Set(['src/app.js','src/portal.js','src/member-itinerary.js','src/itinerary-tee-times.js']);
 const notificationAssets=new Set(['src/admin.js','src/past-trips.js','src/portal.js','src/supabase.js']);
 const outcomeAssets=new Set(['src/skills-contests.js','src/competition-hub.js','src/admin-workspaces.js','src/weekend-admin-target.js','src/admin.js','src/cup-matchups.js','src/portal.js']);
@@ -34,14 +36,15 @@ test('all released pages reach the 2027 competition rules without an old cached 
   function fresh(path){
     if(covered.has(path)||path.endsWith('.html'))return;covered.add(path);
     const edges=inbound.get(path);assert.ok(edges?.length,`Missing release asset: ${path}`);
-    const key=teeTimeAssets.has(path) ? teeTimes
+    const key=rosterAssets.has(path) ? rosterKey : teeTimeAssets.has(path) ? teeTimes
       : notificationAssets.has(path)?notifications:outcomeAssets.has(path)?skills:matchupAssets.has(path)?play:rules;
     for(const edge of edges){assert.equal(edge.version,key,`${edge.path} must load ${path} at its released version`);fresh(edge.path);}
   }
-  for(const file of [...required,...matchupAssets,...outcomeAssets,...teeTimeAssets])fresh(file);
+  for(const file of [...required,...matchupAssets,...outcomeAssets,...teeTimeAssets,...rosterAssets])fresh(file);
   const portal=await readFile(new URL('portal.html',root),'utf8');
   const shell=await readFile(new URL('src/cup-matchups.js',root),'utf8');
   assert.ok(portal.includes(`href="cup-matchups.css?v=${play}"`),'Portal loads the matchup-list styles');
+  assert.ok(portal.includes(`href="cup-team-rosters.css?v=${rosterKey}"`),'Portal loads the aligned roster styles');
   assert.ok(shell.includes(`new URL('../cup-side-card.css?v=${play}', import.meta.url)`),'The selected card loads its own versioned styles');
   for(const file of ['cup-matchups.css','cup-side-card.css'])assert.ok((await readFile(new URL(file,root),'utf8')).length>0);
 });

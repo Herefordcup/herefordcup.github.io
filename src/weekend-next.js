@@ -29,11 +29,13 @@ export async function readWeekendNext(client, scope, now = Date.now(), current =
   if (!playing && !(finished && scope.organizer)) return setup ?? noMember;
   let draftAction = setup;
   if (draft.status === 'open') {
-    const captain = draft.entries.find(p => p.is_captain === true && p.side === draft.next_side);
-    const pick = draft.can_pick === true && draft.roster_conflict === false && ['cardinal', 'silver'].includes(draft.next_side)
-      && captain?.id === userId && draft.roster.some(p => p.id === userId && p.team === draft.next_side);
-    draftAction = { route: 'draft', edition, label: pick ? 'Make your pick' : 'Follow the draft', watch: true,
-      detail: draft.roster_conflict ? 'Picks are paused while the roster is reviewed.' : pick ? 'Your team is on the clock.' : 'See the current turn and the players still available.' };
+    const side = draft.roster.find(p => p.id === userId)?.team;
+    const captain = ['cardinal','silver'].includes(side) && draft.entries.some(p => p.is_captain === true && p.side === side && p.id === userId);
+    const pick = captain && draft.can_pick === true && draft.roster_conflict === false && side === draft.next_side;
+    draftAction = captain
+      ? { route: 'draft', edition, label: pick ? 'Make your pick' : 'Follow the draft', watch: true,
+          detail: draft.roster_conflict ? 'Picks are paused while the roster is reviewed.' : pick ? 'Your team is on the clock.' : 'See the current turn and the players still available.' }
+      : { route: 'cup', edition, label: 'View team rosters', watch: true, detail: 'See who is on Team Blue and Team White.' };
     if (pick) return draftAction;
   }
   const fallback = scope.hasItinerary ? { route: 'itinerary', label: 'View itinerary' } : { route: 'cup', label: 'View match center' };

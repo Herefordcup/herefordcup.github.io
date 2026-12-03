@@ -7,11 +7,12 @@ import { matchStrokeRule, playerMatchStrokes } from './match-results.js?v=cup-ru
 import { assertRoundAssignment, holeNumbersForRound, mergePersistedScores, unsavedScoreRows } from './round-entry.js?v=round-holes-1';
 import { commentaryForMatch, formatHomeDate, formatHomeDateRange, formatMatchupPlayers, orderHomeMatches } from './home.js?v=itinerary-1';
 import { renderMemberItinerary } from './member-itinerary.js?v=itinerary-tee-times-1';
-import { installWeekendNext } from './weekend-next.js?v=cup-play-1';
-import { installCupMatchups } from './cup-matchups.js?v=skills-result-1';
+import { installWeekendNext } from './weekend-next.js?v=cup-rosters-1';
+import { installCupTeamRosters } from './cup-team-rosters.js?v=cup-rosters-1';
+import { installCupMatchups } from './cup-matchups.js?v=cup-rosters-1';
 import { initialCupResults, nativeCupPoints, readCupResults } from './cup-standings.js?v=cup-play-1';
 import { readWeekendMatch } from './weekend-next-cards.js?v=cup-play-1';
-import { installCompetitionTools, readCompetitionSummary } from './competition-hub.js?v=skills-result-1';
+import { installCompetitionTools, readCompetitionSummary } from './competition-hub.js?v=cup-rosters-1';
 import { avatarInitials, normalizeProfileInput, playerDisplayName, profileAvatarUrl, validateProfilePhoto } from './profile.js?v=player-name-1';
 import { onFileHandicap } from './profile-handicap.js?v=weekend-flow-1';
 import {
@@ -55,6 +56,7 @@ import {
 const authView = document.querySelector('#authView');
 const accessPendingView = document.querySelector('#accessPendingView');
 const dashboardView = document.querySelector('#dashboardView');
+const cupView = document.querySelector('#cupView');
 const setupMessage = document.querySelector('#setupMessage');
 const courseSelect = document.querySelector('#courseSelect');
 const teeSelect = document.querySelector('#teeSelect');
@@ -100,6 +102,7 @@ const notificationPreferencesMessage = document.querySelector('#notificationPref
 
 let session;
 let playerData;
+let viewRevision = 0;
 let cupPlay;
 let selectedTee;
 let existingRound;
@@ -112,6 +115,7 @@ let holeEditor;
 let openCorrection;
 let cardVersion = 0;
 const unavailableEntries = new Set();
+const cupRosters = installCupTeamRosters(cupView, { scope: rosterScope, getClient: getSupabase, getSession: getCurrentSession });
 let scores = Array.from({ length: 18 }, (_, index) => ({ hole_number: index + 1, gross_score: null }));
 
 const weekendNext = installWeekendNext(document.querySelector('#weekendNext'), {
@@ -140,25 +144,46 @@ const weekendNext = installWeekendNext(document.querySelector('#weekendNext'), {
       title.tabIndex = -1; title.focus(); title.scrollIntoView({ block: 'center' });
       return;
     }
-    if (next.route === 'cup') { showMemberView('cup'); dashboardView.querySelector('[data-competition-member="draft"] summary').focus(); return; }
+    if (next.route === 'cup' || next.route === 'draft') return openCupFromHome(next);
     if (cupTarget) { showMemberView('score', false, next); return; }
     if (next.route === 'match') return openWeekendMatch(next, current);
-    if (next.route === 'draft' || next.route === 'pairs') {
-      const pairs = next.route === 'pairs';
-      const disclosure = dashboardView.querySelector(`[data-competition-member="${next.route}"]`);
+    if (next.route === 'pairs') {
+      const disclosure = dashboardView.querySelector('[data-competition-member="pairs"]');
       const slot = disclosure.querySelector('[data-competition-slot]');
-      if (pairs) { slot.dataset.flowEdition = next.edition; slot.dataset.flowPair = next.cardId; }
-      showMemberView(pairs ? 'score' : 'cup');
+      slot.dataset.flowEdition = next.edition; slot.dataset.flowPair = next.cardId;
+      showMemberView('score');
       disclosure.open = true;
       disclosure.querySelector('summary').focus();
-      if (pairs) { slot.dispatchEvent(new CustomEvent('hereford:pair-target')); return; }
-      // An already-mounted board keeps its saved choices. Its existing Refresh
-      // control rereads the turn; opening a new disclosure mounts it normally.
-      const refresh = disclosure.querySelector('[data-competition-slot] > .competition-tool > button');
-      if (refresh?.textContent === 'Refresh') refresh.click();
+      slot.dispatchEvent(new CustomEvent('hereford:pair-target'));
     }
   },
 });
+
+function rosterScope() {
+  const userId=session?.user?.id, edition=playerData?.tournament?.id;
+  if (!userId || !edition || playerData.profile?.id !== userId || dashboardView.hidden) return null;
+  const member=playerData.memberships.find(m=>m.status==='active' && m.tournaments?.id===edition);
+  return member ? { edition, userId, isOrganizer:member.role==='admin' || playerData.profile.role==='admin' } : null;
+}
+
+async function openCupFromHome(next) {
+  const loaded=showMemberView('cup'), navigation=viewRevision;
+  const previousFocus=document.activeElement;
+  await loaded;
+  if (navigation!==viewRevision || document.hidden || cupView.hidden || dashboardView.hidden || rosterScope()?.edition!==next.edition) return;
+  if (document.activeElement!==previousFocus && document.activeElement!==document.body) return;
+  const tools=cupView.querySelector('#cupCaptainTools');
+  if (next.route==='draft' && !tools.hidden) {
+    tools.open=true;
+    tools.querySelector('summary').focus();
+    // A captain returning with a mounted board keeps the existing selection and rechecks the turn.
+    const refresh=tools.querySelector('[data-competition-slot] > .competition-tool > button');
+    if (refresh?.textContent==='Refresh') refresh.click();
+  } else {
+    const title=cupView.querySelector('#cupTeamRosters:not([hidden]) :is(h2,h3)') ?? cupView.querySelector('.view-heading h2');
+    title.tabIndex=-1; title.focus();
+  }
+}
 
 let portalTouched = false;
 let pendingScoreWrites = 0;
@@ -330,6 +355,7 @@ function formatName(value = '') {
 }
 
 function showMemberView(viewName, revisit = false, cupTarget = null) {
+  ++viewRevision;
   if (viewName !== 'score' && !document.querySelector('#scoreView').hidden) cardVersion++;
   document.querySelectorAll('.member-view').forEach(view => {
     view.hidden = view.dataset.view !== viewName;
@@ -348,6 +374,8 @@ function showMemberView(viewName, revisit = false, cupTarget = null) {
   }
   if (viewName === 'home') weekendNext.visit(); else weekendNext.suspend();
   if (revisit) void refreshVisibleTeams();
+  if (viewName === 'cup') return cupRosters.visit();
+  cupRosters.suspend();
 }
 
 function renderProfileAvatar() {
@@ -1982,6 +2010,7 @@ async function refreshMembershipAccess() {
     const freshMemberships = await loadOwnTournamentMemberships(session.user.id);
     const transition = membershipAccessTransition(playerData.memberships, freshMemberships);
     if (transition !== 'none') {
+      cupRosters.suspend();
       editableTournamentId = null;
       removeHoleEdits();
     } else await refreshCorrectionRole(freshMemberships);
@@ -2078,7 +2107,7 @@ async function start() {
       const active = playerData.memberships.some(m => m.status === 'active' && m.tournaments?.id === tournament?.id);
       if (!active || !tournament || !session) return null;
       return { userId: session.user.id, tournament, courses: playerData.courses, client: await getSupabase(),
-        bindCupSkills: cupPlay && cupScope() ? bindCupSkills : null };
+        reconcileDraft: cupRosters.reconcileDraft, bindCupSkills: cupPlay && cupScope() ? bindCupSkills : null };
     });
     setSyncStatus('Synced');
   } catch (error) {
@@ -2113,6 +2142,14 @@ setInterval(refreshMembershipAccessFromLifecycle, 30000);
 window.addEventListener('focus', refreshVisibleTeams);
 document.addEventListener('visibilitychange', refreshVisibleTeams);
 dashboardView.addEventListener('captain-draft:changed', refreshVisibleTeams);
+
+function revisitCupRosters() {
+  if (!document.hidden && !dashboardView.hidden && !cupView.hidden) void cupRosters.visit();
+}
+window.addEventListener('focus', revisitCupRosters);
+document.addEventListener('visibilitychange', revisitCupRosters);
+window.addEventListener('pagehide', () => cupRosters.suspend());
+window.addEventListener('pageshow', revisitCupRosters);
 
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.getRegistrations().then(registrations => {

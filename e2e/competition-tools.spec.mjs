@@ -3,6 +3,7 @@ import { allowCompetitionBrowserRequest, withCompetitionFixture } from '../scrip
 import { assertDisposableSupabaseUrl } from '../scripts/e2e/safety.mjs';
 import { observeFridayPublication } from './helpers/friday-publication-receipt.mjs';
 import { playCompetitionWeekend } from './helpers/competition-journey.mjs';
+import { verifyObserverRosters } from './helpers/cup-rosters.mjs';
 import { playFridayHandoff } from './helpers/friday-handoff.mjs';
 import { play2027Rules } from './helpers/rules2027-journey.mjs';
 import { playCupMatchups } from './helpers/cup-matchups-journey.mjs';
@@ -141,7 +142,7 @@ async function openDisclosure(view, tool) {
 
 const journeyTitle = process.env.E2E_COMPETITION_JOURNEY === 'matchups'
   ? 'organizer selects the match tee; one player per side records both partners’ Best Ball strokes through Play'
-  : 'organizer and ordinary players reach draft, pairs and skills through the portal';
+  : 'organizer reaches competition tools; ordinary players see team rosters, pairs and skills';
 test(journeyTitle, { tag: '@competition' }, async ({ competition, portals }) => {
   test.setTimeout(competition.archiveLane?320_000:120_000);
   if (competition.matchupsLane) return playCupMatchups(competition, portals);
@@ -151,8 +152,9 @@ test(journeyTitle, { tag: '@competition' }, async ({ competition, portals }) => 
   await portals.member.bringToFront();
   const nav = portals.member.getByRole('navigation', { name: 'Member portal' });
   await nav.getByRole('button', { name: 'Cup', exact: true }).click();
-  await openDisclosure(portals.member.locator('#cupView'), 'draft');
-  await visible('loaded member draft',portals.member.getByText('The captain draft has not started.',{exact:true}));
+  await verifyObserverRosters(portals.member,competition,{status:'not_started'});
+  const skillsTitle=portals.member.locator('#cupView [data-competition-member="skills"] > summary').getByText('Skills Contests',{exact:true});
+  await visible('member disclosure is labeled Skills Contests',skillsTitle);
   await openDisclosure(portals.member.locator('#cupView'), 'skills');
   await visible('loaded member skills',portals.member.getByText('No Saturday skills contests have started.',{exact:true}));
   await nav.getByRole('button', { name: 'Play', exact: true }).click();

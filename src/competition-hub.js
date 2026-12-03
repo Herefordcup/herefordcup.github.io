@@ -15,7 +15,7 @@ export async function readCompetitionSummary(client, tournamentId) {
 }
 
 const features = new Map([
-  ['draft', () => import('./captain-draft.js?v=weekend-flow-1')],
+  ['draft', () => import('./captain-draft.js?v=cup-rosters-1')],
   ['pairs', () => import('./pair-scramble.js?v=cup-play-1')],
   ['skills', () => import('./skills-contests.js?v=skills-result-1')],
   ['friday', () => import('./friday-tee-sheet.js?v=cup-rules-2027-1')],
@@ -37,39 +37,50 @@ export function installCompetitionTools(root, mode, getContext) {
   const lifecycle = new AbortController();
   const { signal } = lifecycle;
   const mounted = new Map();
+  function discard(host) {
+    const record = mounted.get(host);
+    if (!record) return;
+    mounted.delete(host);
+    record.controller.abort();
+    if (typeof record.dispose === 'function') record.dispose();
+  }
   async function open(key) {
-    if (!features.has(key) || signal.aborted || root.hidden || mounted.has(key)) return;
+    if (!features.has(key) || signal.aborted || root.hidden) return;
     if (mode!=='admin' && (key==='friday' || key==='attention')) return;
     const host = root.querySelector(`[data-competition-slot="${key}"]`);
-    if (!host) return;
-    const isVisible = () => !signal.aborted && !document.hidden && !root.hidden && host.checkVisibility()
+    if (!host || mounted.has(host)) return;
+    const record = { controller: new AbortController() };
+    const current = () => !signal.aborted && !record.controller.signal.aborted && root.contains(host);
+    const isVisible = () => current() && !document.hidden && !root.hidden && host.checkVisibility()
       && (mode !== 'member' || host.closest('details').open);
     if (!isVisible()) return;
-    mounted.set(key, null); // Suppress a second mount during a slow read; leave other tools independent.
+    mounted.set(host, record); // A verified replacement slot gets its own fresh mount.
     const status = document.createElement('p');
     status.setAttribute('role', 'status');
     status.textContent = 'Loading tournament tool…';
     host.replaceChildren(status);
     try {
       const context = await getContext();
+      if (!current()) return;
       if (!context?.userId || !context.tournament?.id || !context.client) throw new Error('No current tournament is available for this account.');
       const refreshPlayers = () => readCompetitionPlayers(context.client, context.tournament.id);
       const players = key==='attention' ? [] : await refreshPlayers();
-      if (signal.aborted) return;
+      if (!current()) return;
       const module = await features.get(key)();
-      if (signal.aborted) return;
-      const dispose = await module.mount(host, { ...context, players, refreshPlayers, mode, signal, isVisible });
-      if (signal.aborted) { if (typeof dispose === 'function') dispose(); }
-      else mounted.set(key, dispose);
+      if (!current()) return;
+      const dispose = await module.mount(host, { ...context, players, refreshPlayers, mode, signal:record.controller.signal, isVisible });
+      if (!current()) { if (typeof dispose === 'function') dispose(); }
+      else record.dispose = dispose;
     } catch (error) {
-      if (signal.aborted) return;
-      mounted.delete(key);
+      if (!current()) return;
+      discard(host);
       status.textContent = error.message || 'This tournament tool could not be opened.';
       const retry = document.createElement('button');
       retry.type = 'button'; retry.className = 'button'; retry.dataset.loadCompetition = key; retry.textContent = 'Try again';
       host.replaceChildren(status, retry);
     }
   }
+  root.addEventListener('hereford:discard-competition-slot', event => discard(event.target), { signal });
   root.addEventListener('click', event => {
     const trigger = event.target.closest('[data-load-competition]');
     if (trigger) void open(trigger.dataset.loadCompetition);
@@ -89,8 +100,7 @@ export function installCompetitionTools(root, mode, getContext) {
   function dispose() {
     if (signal.aborted) return;
     lifecycle.abort(); observer.disconnect();
-    for (const cleanup of mounted.values()) if (typeof cleanup === 'function') cleanup();
-    mounted.clear();
+    for (const host of mounted.keys()) discard(host);
   }
   window.addEventListener('pagehide', event => { if (!event.persisted) dispose(); }, { signal });
   return dispose;

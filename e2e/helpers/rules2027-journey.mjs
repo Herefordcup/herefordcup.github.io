@@ -2,6 +2,7 @@ import { expect } from '@playwright/test';
 import { isDeepStrictEqual as same } from 'node:util';
 import { assertDisposableSupabaseUrl } from '../../scripts/e2e/safety.mjs';
 import { publishFromEditor } from './friday-handoff.mjs';
+import { revisitCup, verifyObserverRosters } from './cup-rosters.mjs';
 import { CupMatchupCard } from './cup-matchups-journey.mjs';
 import { verifyPublicSkillsAwards } from './competition-journey.mjs';
 import { draftFour, fact, finishFriday, legacyCradleAwards, noAwardLongDrive, playSingles,
@@ -356,7 +357,8 @@ export async function play2027Rules(f,p) {
       fact(!await box.locator('[data-skills=official]').count(), 'viewing a new contest does not show an official result');
     }
     await p.partner.setViewportSize({width:390,height:844});
-    await button(p.partner.locator('#memberNav'),'Cup').click();
+    await revisitCup(p.partner);
+    await verifyObserverRosters(p.partner,f,{status:'not_started'});
     const disclosure=p.partner.locator('#cupView details[data-competition-member="skills"]');
     if(!await disclosure.evaluate(el=>el.open)) await disclosure.locator(':scope > summary').click();
     await wait('ordinary player opened Skills',()=>skillsBox(p.partner).getByRole('heading').first().isVisible());
@@ -372,6 +374,8 @@ export async function play2027Rules(f,p) {
     fact(!(await f.read.playerRounds()).length && !(await f.read.archive()).edition,'no personal rounds or result archive were seeded');
     phase='captain draft';
     await draftFour(ctx,target);
+    await revisitCup(p.member);
+    await verifyObserverRosters(p.member,f,{status:'complete',cardinal:[f.players[0],f.players[2]],silver:[f.players[1],f.players[3]]});
     phase='organizer skills outcomes';
     const {snapshot:recordedSkills,keys:places}=await playSkillsOutcomes(f,p,ctx);
     phase='Friday publication';

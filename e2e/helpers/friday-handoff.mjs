@@ -1,5 +1,6 @@
 import { expect } from '@playwright/test';
 import { isDeepStrictEqual as same } from 'node:util';
+import { openCaptainTools, revisitCup, submitCaptainPick, verifyObserverRosters } from './cup-rosters.mjs';
 import { playAssignedBackNine, playAssignedTexas, saveFridayTexasHole, verifyPublishingTabHoles } from './friday-card-journey.mjs';
 import { checkFridayEvidence, checkFridayReminders, readFridayEvidence } from './friday-readback.mjs';
 
@@ -27,8 +28,7 @@ export async function startFridayDraft(box, players) {
 }
 
 export async function pickFridayPlayer(box, player, nextTurn) {
-  await box.getByLabel('Choose player',{exact:true}).selectOption(player.id);
-  await button(box,'Confirm pick').click();
+  await submitCaptainPick(box,player);
   await exactText('captain sees the resulting turn',box.locator('.draft-turn'),nextTurn);
 }
 
@@ -209,10 +209,10 @@ async function confirmScratch(f,p) {
   await page.getByRole('link',{name:'Player portal',exact:true}).click();
 }
 
-// Read through the existing signed-in client; these three projections cannot mutate anything.
+// Independent signed-in projections; neither operation mutates the competition.
 async function readCompetition(page, edition, projection) {
   return page.evaluate(async ({edition,projection}) => {
-    const name = {draft:'get_captain_draft',totals:'get_competition_totals',skills:'get_skills_contests'}[projection];
+    const name = {totals:'get_competition_totals',skills:'get_skills_contests'}[projection];
     const {getSupabase} = await import('/src/supabase.js?v=weekend-flow-1');
     const {data,error} = await (await getSupabase()).rpc(name,{target_tournament_id:edition});
     if (error || !data) throw new Error('Friday competition readback failed.');
@@ -228,11 +228,8 @@ async function draftFromHome(f,p) {
   const admin = slot(p.organizer,'draft');
   await startFridayDraft(admin,f.players);
 
-  await (await homeAction(p.member,'Follow the draft')).click();
-  const viewer = slot(p.member,'draft');
-  await exactText('ordinary viewer follows the live turn',viewer.locator('.draft-turn'),"Pick 1: Blue's turn.");
-  fact(await button(viewer,'Confirm pick').count()===0 && await viewer.getByLabel('Choose player',{exact:true}).count()===0,
-    'an ordinary viewer cannot submit a pick');
+  await (await homeAction(p.member,'View team rosters')).click();
+  await verifyObserverRosters(p.member,f,{status:'open',cardinal:[blue],silver:[white]});
   await homeAction(p.white,'Follow the draft'); // White is a captain, but not on turn yet.
   await (await homeAction(p.blue,'Make your pick')).click();
   await pickFridayPlayer(slot(p.blue,'draft'),partner,"Pick 2: White's turn.");
@@ -241,11 +238,16 @@ async function draftFromHome(f,p) {
     'only the first pick was added to Blue');
   // Return/focus or the normal Home poll must change the CTA. Do not repair stale Home by refreshing it.
   await homeAction(p.blue,'Follow the draft');
-  await (await homeAction(p.partner,'Follow the draft')).click();
-  await exactText('the last available golfer can follow the second turn',slot(p.partner,'draft').locator('.draft-turn'),"Pick 2: White's turn.");
+  await (await homeAction(p.partner,'View team rosters')).click();
+  await verifyObserverRosters(p.partner,f,{status:'open',cardinal:[blue,partner],silver:[white]});
   await (await homeAction(p.white,'Make your pick')).click();
-  await pickFridayPlayer(slot(p.white,'draft'),other,'Draft complete.');
-  const [roster,board] = await Promise.all([f.read.memberships(),readCompetition(p.member,edition,'draft')]);
+  await submitCaptainPick(slot(p.white,'draft'),other);
+  const complete={status:'complete',cardinal:[blue,partner],silver:[white,other]};
+  await verifyObserverRosters(p.white,f,complete);
+  // The first partner was assigned by a different phone. Revisit the still-open Cup;
+  // the roster, not the captain’s pick history, must show the finished teams.
+  await revisitCup(p.member);
+  const [roster,board] = await Promise.all([f.read.memberships(),verifyObserverRosters(p.member,f,complete)]);
   const expected = [[blue,'cardinal',true,null],[white,'silver',true,null],[partner,'cardinal',false,1],[other,'silver',false,2]];
   fact(board.tournament_id===edition && board.status==='complete' && board.version===3 && board.entries.length===4 &&
     expected.every(([p,side,captain,pick])=>board.entries.some(e=>e.id===p.id && e.side===side && e.is_captain===captain && e.pick_no===pick)
@@ -256,11 +258,18 @@ async function draftFromHome(f,p) {
     await exactText('post-pick Home reflects the persisted membership',page.locator('#homeTeam'),team,nextPoll);
   }
   await p.organizer.bringToFront();
-  const link = admin.getByRole('link',{name:'Build Friday pairings',exact:true});
-  await visible('finished draft offers the organizer the Friday editor',link,nextPoll);
-  fact(await link.getAttribute('href')===`admin.html?tool=friday&edition=${edition}`,'finished draft links to its own edition');
-  await link.click();
-  await reachedAdmin(p.organizer,'friday');
+  async function enterFriday(draft) {
+    const link = draft.getByRole('link',{name:'Build Friday pairings',exact:true});
+    await visible('finished draft offers the organizer the Friday editor',link,nextPoll);
+    fact(await link.getAttribute('href')===`admin.html?tool=friday&edition=${edition}`,'finished draft links to its own edition');
+    await link.click();
+    await reachedAdmin(p.organizer,'friday');
+  }
+  await enterFriday(admin);
+  // The same verified, noncaptain organizer keeps the finished handoff in Cup, too.
+  // No editor changes or publication before the reviewed sheet below.
+  await p.organizer.getByRole('link',{name:'Player portal',exact:true}).click();
+  await enterFriday(await openCaptainTools(p.organizer));
 }
 
 async function noArchiveOrRounds(f) {

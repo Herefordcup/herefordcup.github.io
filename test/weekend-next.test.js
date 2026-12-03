@@ -44,9 +44,13 @@ test('setup requires both exact edition authority and a verified current edition
 
 test('permission alone or a matching team does not make this member the on-turn captain', async () => {
   const open = { ...draft, status:'open', next_side:'cardinal', can_pick:true, entries:[{id:golfer,is_captain:true,side:'cardinal'}] };
-  for (const change of [{can_pick:false}, {roster_conflict:true}, {next_side:null}, {entries:[{id:partner,is_captain:true,side:'cardinal'}]},
-    {roster: [{id:golfer,team:'silver'}]}, {entries:[{id:golfer,side:'cardinal',is_captain:false}]}]) {
+  for (const change of [{can_pick:false}, {roster_conflict:true}, {next_side:null}]) {
     assert.equal((await readWeekendNext(transport({state:{...open,...change}}),scope)).label,'Follow the draft');
+  }
+  for (const change of [{entries:[{id:partner,is_captain:true,side:'cardinal'}]},
+    {roster:[{id:golfer,team:'silver'}]}, {entries:[{id:golfer,side:'cardinal',is_captain:false}]}]) {
+    const next=await readWeekendNext(transport({state:{...open,...change}}),scope);
+    assert.deepEqual([next.route,next.label],['cup','View team rosters']);
   }
   assert.notEqual((await readWeekendNext(transport({state:{...open,writable:false}}),scope)).label,'Make your pick');
 });
@@ -96,7 +100,7 @@ test('current play beats following a draft, but not a verified captain’s turn;
   const texas = native('texas', 30, at('12'));
   const client = transport({ state, matches: [texas] });
   const future = await readWeekendNext(client, scope, Date.parse('2027-03-15T12:00:00Z'));
-  assert.deepEqual([future.label, future.watch], ['Follow the draft', true]);
+  assert.deepEqual([future.label, future.watch], ['View team rosters', true]);
   texas.matches.texas_scramble_squads.texas_scramble_hole_scores = [{ count: 1 }];
   assert.equal((await readWeekendNext(client, scope, beforeTee)).cardId, texas.matches.id);
   state.entries[0].id = golfer; state.can_pick = true;

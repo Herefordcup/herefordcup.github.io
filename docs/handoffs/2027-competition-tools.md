@@ -8,11 +8,13 @@ The new tools use the existing website and Supabase project. No paid integration
 
 | Tool | Organizer | Signed-in member |
 |---|---|---|
-| Captain draft | Admin → Players & teams → Captain draft | Cup → Captain draft |
+| Teams and captain draft | Admin → Players & teams → Captain draft | Cup → **Team Rosters** below the score. Named captains use the separate **Captain draft** disclosure during an open draft. |
 | Pair Scramble | Admin → Rounds & pairings → 2v2 Scramble | Play → 2v2 Scramble |
-| Long drive and Cradle | Admin → Tournament tools → Skills contests | Cup → Skills contests |
+| Long drive and Cradle | Admin → Tournament tools → Skills contests | Cup → Skills Contests |
 
-Opening a tool does not sign up a golfer, start a competition, or award points. The existing four-section Admin home and five-section member portal stay concise. Member and organizer routes load the same renderer with different privileges. Backend RPCs, not browser-supplied role flags or IDs, determine who can read and write. The roster is re-read for the selected tournament on tool entry.
+Team Rosters shows current active Blue and White members, their counts and matching captain badges. Open Cup to see both sides; no draft has to exist. An ordinary member, including one already picked, does not see the draft controls. During the draft only the on-turn captain can confirm a pick. After completion or early close, a verified organizer can still open **Build Friday pairings**.
+
+Opening a tool does not sign up a golfer, start a competition, or award points. Backend RPCs, not browser-supplied role flags or IDs, determine who can read and write. Cup reads `get_captain_draft` for the selected tournament: `roster` supplies current membership, not the pick history or match pairings.
 
 ## Architecture
 
@@ -27,4 +29,4 @@ Optional player avatars are a separate final phase, after all three competition 
 
 ## Verification and release
 
-Use branch `feat/draft-pair-scramble-skills`, `npm ci --include=dev --ignore-scripts`, `npm test` and `git diff --check`. Run the repository's existing `disposable-e2e.yml` and `qa-scenario-matrix.yml` workflows on the exact candidate SHA, using only loopback Supabase and synthetic identities. Confirm all intended migrations apply from fresh and from a populated 042 baseline, all three modules load in Chrome on phone and desktop, both sides' individual result allocations reconcile in public, member and Past Trips views, and the disposable database is removed. Do not treat public readback as proof of a real authenticated player write. The protected production workflow must verify remote migration history before building GitHub Pages; no production scoring or roster fixture is part of release verification.
+On the integrated candidate, run `npm ci --include=dev --ignore-scripts`, `npm test` and `git diff --check`. Run the repository's existing `disposable-e2e.yml` and `qa-scenario-matrix.yml` workflows on the exact candidate SHA, using only loopback Supabase and synthetic identities. Confirm all intended migrations apply from fresh and from a populated 042 baseline, all three modules load in Chrome on phone and desktop, both sides' individual result allocations reconcile in public, member and Past Trips views, and the disposable database is removed. Do not treat public readback as proof of a real authenticated player write. The protected production workflow must verify remote migration history before building GitHub Pages; no production scoring or roster fixture is part of release verification.

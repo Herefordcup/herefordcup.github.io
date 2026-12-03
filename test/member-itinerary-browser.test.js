@@ -47,7 +47,14 @@ async function openHome(t, { width = 390, rows = events, membership = 'active', 
       const data = ${JSON.stringify(data)};
       export const getCurrentSession = async () => ${membership === 'signed-out' ? 'null' : "({user:{id:'player'}})"}, requestTournamentMembership = async () => {},
         loadOwnTournamentMemberships = async () => data.memberships, loadPlayerData = async () => data;
-      export const getSupabase = async () => ({rpc:async() => ({data:{blue:1.5,white:0.5,event_count:2,pending_count:1},error:null}),from:()=>{const q={select:()=>q,eq:()=>q,order:async()=>({data:[],error:null})};return q;}});`);
+      export const getSupabase = async () => ({rpc:async(name,args) => {
+        if(args?.target_tournament_id!=='trip') throw Error('Unexpected tournament');
+        if(name==='get_captain_draft' && window.offlineRoster) return {data:null,error:{message:'Offline'}};
+        if(name==='get_competition_totals') return {data:{blue:1.5,white:0.5,event_count:2,pending_count:1},error:null};
+        if(name==='get_captain_draft') return {data:{tournament_id:'trip',status:'open',version:1,writable:true,can_pick:false,can_start:false,can_close:false,roster_conflict:false,next_side:'cardinal',
+          roster:[{id:'player',name:'Fixture Player',team:'silver'}],entries:${competitionProbe ? "[{id:'player',name:'Fixture Player',side:'silver',is_captain:true,pick_no:null}]" : '[]'}},error:null};
+        throw Error('Unexpected competition RPC: '+name);
+      },from:()=>{const q={select:()=>q,eq:()=>q,order:async()=>({data:[],error:null})};return q;}});`);
     const contentType = { html: 'text/html', css: 'text/css', js: 'text/javascript', svg: 'image/svg+xml' }[url.pathname.split('.').at(-1)];
     return route.fulfill({ contentType, body: await readFile(new URL(url.pathname.slice(1), root)) });
   });
@@ -149,7 +156,9 @@ test('members discover competition tools from Cup and Play without lengthening H
   const page = await openHome(t);
   await expect(page.locator('#homeView [data-competition-member]')).toHaveCount(0);
   await page.locator('#memberNav').getByRole('button', { name: 'Cup', exact: true }).click();
-  for (const name of ['Captain draft', 'Skills contests']) await expect(page.getByText(name, { exact: true })).toBeVisible({ timeout: 1000 });
+  for (const name of ['Team Rosters', 'Skills Contests']) await expect(page.locator('#cupView').getByText(name, { exact: true })).toBeVisible({ timeout: 1500 });
+  await expect(page.locator('#cupTeamRosters .cup-roster-name')).toHaveText(['Fixture Player']);
+  await expect(page.locator('[data-competition-member="draft"]')).toBeHidden();
   await page.locator('#memberNav').getByRole('button', { name: 'Play', exact: true }).click();
   await expect(page.getByText('2v2 Scramble', { exact: true })).toBeVisible();
   await expect(page.locator('[data-competition-member="pairs"]')).not.toHaveAttribute('open', '');
@@ -170,6 +179,19 @@ test('opening a tool supplies the authenticated member context once, keeps draft
   await view.getByRole('button', { name: 'Cup', exact: true }).click();
   await expect(draft.getByLabel('Feature draft')).toHaveValue('keep my selection');
   assert.deepEqual(await page.evaluate(() => window.mounted), [['/src/captain-draft.js','member','player','trip',true]]);
+});
+
+test('a captain can reopen the pick form after retrying a failed roster read', async t => {
+  const page=await openHome(t,{competitionProbe:true});
+  await page.locator('#memberNav').getByRole('button',{name:'Cup',exact:true}).click();
+  const captain=page.locator('#cupCaptainTools'), form=captain.getByLabel('Feature draft');
+  await captain.locator('summary').click(); await form.fill('old choice');
+  await page.evaluate(()=>{window.offlineRoster=true; document.dispatchEvent(new Event('visibilitychange'));});
+  const retry=page.locator('[data-roster-retry]'); await expect(retry).toBeVisible(); await expect(captain).toBeHidden();
+  await page.evaluate(()=>{window.offlineRoster=false;}); await retry.click(); await expect(captain).toBeVisible();
+  await captain.locator('summary').click();
+  await expect(form).toBeVisible({timeout:1500}); await expect(form).toHaveValue('');
+  assert.deepEqual(await page.evaluate(()=>window.mounted.map(m=>m[0])),['/src/captain-draft.js','/src/captain-draft.js']);
 });
 
 test('a pair card opens on a phone without stacking a second scorecard underneath it', async t => {
