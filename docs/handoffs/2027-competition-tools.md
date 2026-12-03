@@ -12,7 +12,7 @@ The new tools use the existing website and Supabase project. No paid integration
 | Pair Scramble | Admin → Rounds & pairings → 2v2 Scramble | Play → 2v2 Scramble |
 | Long drive and Cradle | Admin → Tournament tools → Skills contests | Cup → Skills Contests |
 
-Team Rosters shows current active Blue and White members, their counts and matching captain badges. Open Cup to see both sides; no draft has to exist. An ordinary member, including one already picked, does not see the draft controls. During the draft only the on-turn captain can confirm a pick. After completion or early close, a verified organizer can still open **Build Friday pairings**.
+Team Rosters shows current active Blue and White members, their counts and matching captain badges. Open Cup to see both sides; no draft has to exist. An ordinary member, including one already picked, does not see the draft controls. The organizer can include already-assigned golfers in the draft. Their presets stay visible until **Start draft**; then the captains take the selected sides and pool members wait for a pick. During the draft only the on-turn captain can confirm a pick. Picked golfers receive the team welcome; each captain receives their own final roster after the last pick, unless they’ve turned draft email off. After completion or early close, a verified organizer can still open **Build Friday pairings**.
 
 Opening a tool does not sign up a golfer, start a competition, or award points. Backend RPCs, not browser-supplied role flags or IDs, determine who can read and write. Cup reads `get_captain_draft` for the selected tournament: `roster` supplies current membership, not the pick history or match pairings.
 

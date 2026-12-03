@@ -53,7 +53,8 @@ async function openTool(t, f, viewer, mode, control = {}) {
     return route.abort();
   });
   await page.exposeFunction('draftRpc', async (name,a) => {
-    const keys = rpcArgs[name];
+    const keys = name==='start_captain_draft' && Object.hasOwn(a,'expected_teams')
+      ? [...rpcArgs.start_captain_draft,'expected_teams'] : rpcArgs[name];
     assert.ok(keys, `Unexpected RPC: ${name}`);
     assert.deepEqual(Object.keys(a).sort(), [...keys].sort());
     assert.equal(a.target_tournament_id,f.tournament);
@@ -63,7 +64,7 @@ async function openTool(t, f, viewer, mode, control = {}) {
     if (control.failRead && name==='get_captain_draft') return { data:null,error:{ message:'Offline' } };
     try {
       const args = keys.map((key,i) => `${key} => $${i+1}`).join(',');
-      const [{ state }] = await f.as(viewer,`select public.${name}(${args}) as state`,keys.map(key => a[key]));
+      const [{ state }] = await f.as(viewer,`select public.${name}(${args}) as state`,keys.map(key => key==='expected_teams'?JSON.stringify(a[key]):a[key]));
       if (control.loseAck===name) return { data:null,error:{ message:'Connection lost after request' } };
       return { data:state,error:null };
     } catch (e) { return { data:null,error:{ message:e.message, code:e.code } }; }
@@ -111,7 +112,7 @@ test('organizer starts only the selected golfers; refresh preserves untouched se
   await page.getByLabel('First pick',{exact:true}).selectOption('silver');
   await page.getByLabel('Pick order',{exact:true}).selectOption('snake');
   await page.getByText(/^Participating pool/).click();
-  await expect(page.getByRole('checkbox',{name:'Roster guest',exact:true})).toHaveCount(0);
+  await expect(page.getByRole('checkbox',{name:'Roster guest · Team White',exact:true})).not.toBeChecked();
   await page.getByRole('checkbox',{name,exact:true}).check();
   await page.getByRole('checkbox',{name:'Golfer 4',exact:true}).check();
   await expect(page.getByRole('checkbox',{name:'Organizer',exact:true})).not.toBeChecked();
@@ -132,6 +133,40 @@ test('organizer starts only the selected golfers; refresh preserves untouched se
 const seedOpen = (f, pool) => f.as(f.organizer,"select public.start_captain_draft($1,$2,$3,$4,'cardinal','alternating')",
   [f.tournament,...f.golfers.slice(0,2),pool]);
 
+// Reproduce a preseason 3 Blue / 1 White without using anyone's live account.
+async function presetFour(t) {
+  const f=await draftFixture(65); t.after(()=>f.db.close());
+  const ids=f.golfers.slice(0,4);
+  await f.db.query('delete from public.tournament_memberships where tournament_id=$1 and not (user_id=any($2::uuid[]))',[f.tournament,ids]);
+  for (const [i,id] of ids.entries()) await f.member(id,{team:i===0?'silver':'cardinal'});
+  return f;
+}
+
+test('four preassigned golfers are selectable and the organizer sees precisely what Start will replace without changing a team',async t=>{
+  const f=await presetFour(t), [blue,white]=f.golfers;
+  const before=await f.memberships();
+  const {page,calls}=await openTool(t,f,f.admin,'admin');
+  const start=page.getByRole('button',{name:'Start draft',exact:true});
+  await expect(page.getByLabel('Blue captain',{exact:true})).toBeVisible({timeout:1500});
+  await page.getByLabel('Blue captain',{exact:true}).selectOption(blue);
+  await page.getByLabel('White captain',{exact:true}).selectOption(white);
+  await page.getByLabel('First pick',{exact:true}).selectOption('cardinal');
+  await page.getByText(/^Participating pool/).click();
+  await expect(page.getByRole('checkbox',{name:'Golfer 1 · Team White',exact:true})).toBeDisabled();
+  const third=page.getByRole('checkbox',{name:'Golfer 3 · Team Blue',exact:true});
+  const fourth=page.getByRole('checkbox',{name:'Golfer 4 · Team Blue',exact:true});
+  await third.check();
+  const preview=page.getByRole('group',{name:'Preset teams that will change'});
+  await expect(preview.getByRole('listitem')).toHaveText(['Golfer 1: Team White → Team Blue (captain)','Golfer 2: Team Blue → Team White (captain)','Golfer 3: Team Blue → available to pick']);
+  await expect(fourth).not.toBeChecked(); await fourth.check(); await third.uncheck();
+  await expect(preview.getByRole('listitem')).toHaveText(['Golfer 1: Team White → Team Blue (captain)','Golfer 2: Team Blue → Team White (captain)','Golfer 4: Team Blue → available to pick']);
+  await expect(start).toBeEnabled(); await page.getByRole('button',{name:'Refresh',exact:true}).click();
+  await expect(fourth).toBeChecked();
+  assert.deepEqual(await f.memberships(),before);
+  assert.equal((await f.read(white)).status,'not_started');
+  assert.ok(calls.every(call=>call.name==='get_captain_draft'));
+});
+
 // The hub provides a scoped projection, not the draft RPC's roster and not a permission claim.
 const activePlayers = (f,viewer) => f.as(viewer,`select m.user_id as id,p.display_name as name,m.team,p.handicap_index::float8 as handicap
   from public.tournament_memberships m join public.profiles p on p.id=m.user_id
@@ -139,6 +174,37 @@ const activePlayers = (f,viewer) => f.as(viewer,`select m.user_id as id,p.displa
 const setIndex = (f,who,value) => f.as(f.organizer,'select * from public.set_tournament_member_handicap($1,$2,$3)',[f.tournament,who,value]);
 const choosePlayer = page => page.getByRole('combobox',{name:'Choose player',exact:true});
 const pickOption = (page,id) => choosePlayer(page).locator(`option[value="${id}"]`);
+
+test('four-preset draft through Chrome notifies the first pick before the next turn and both captains only after the final pick',async t=>{
+  const f=await presetFour(t), [blue,white,first,last]=f.golfers;
+  const players=f.golfers.slice(0,4).map((id,i)=>({id,name:`Golfer ${i+1}`}));
+  const {page,calls}=await openTool(t,f,f.admin,'admin');
+  const {startFourPresetDraft}=await import('../e2e/helpers/competition-journey.mjs');
+  assert.equal(typeof startFourPresetDraft,'function','the hosted and local journeys must drive the actual preset-aware setup');
+  const fixture={tournament:{id:f.tournament},players,read:{memberships:f.memberships}};
+  await startFourPresetDraft(page.locator('#host'),fixture);
+  const starts=calls.filter(c=>c.name==='start_captain_draft');
+  assert.equal(starts.length,1); assert.deepEqual(starts[0].a.expected_teams,{[blue]:'silver',[white]:'cardinal',[first]:'cardinal',[last]:'cardinal'});
+  const notices=async()=>(await f.rows("select recipient_user_id,subject,body from public.notification_jobs where tournament_id=$1 and notification_type='draft_pick'",[f.tournament]));
+  assert.deepEqual(await notices(),[]);
+  const one=await openTool(t,f,blue,'member'),two=await openTool(t,f,white,'member');
+  await choosePlayer(one.page).selectOption(first); await one.page.getByRole('button',{name:'Confirm pick',exact:true}).click();
+  await expect(one.page.getByText(/Pick 2: White/)).toBeVisible();
+  assert.deepEqual((await notices()).map(n=>[n.recipient_user_id,n.subject]),[[first,'You were drafted to Team Blue']]);
+  await two.page.getByRole('button',{name:'Refresh',exact:true}).click();
+  await choosePlayer(two.page).selectOption(last); await two.page.getByRole('button',{name:'Confirm pick',exact:true}).click();
+  await expect(two.page.getByText('Draft complete.',{exact:true})).toBeVisible();
+  const done=await f.read(last),jobs=await notices();
+  assert.deepEqual(done.entries.filter(p=>p.pick_no).map(p=>[p.id,p.side]),[[first,'cardinal'],[last,'silver']]);
+  assert.deepEqual(Object.fromEntries(done.roster.map(p=>[p.id,p.team])),{[blue]:'cardinal',[white]:'silver',[first]:'cardinal',[last]:'silver'});
+  assert.deepEqual(jobs.map(n=>n.recipient_user_id).sort(),[blue,white,first,last].sort());
+  assert.equal(jobs.find(n=>n.recipient_user_id===last).subject,'You were drafted to Team White');
+  for (const [captain,team,names,opponents] of [[blue,'Blue',['Golfer 1','Golfer 3'],['Golfer 2','Golfer 4']],[white,'White',['Golfer 2','Golfer 4'],['Golfer 1','Golfer 3']]]) {
+    const email=jobs.find(n=>n.recipient_user_id===captain);
+    assert.equal(email.subject,`Captain, here’s your Team ${team} roster`);
+    assert.ok(names.every(s=>email.body.includes(s)) && opponents.every(s=>!email.body.includes(s)));
+  }
+});
 
 test('both captains see actual handicap indexes in their pick options, not zero for an unknown or legacy value', async t => {
   const f = await fixture(t);
@@ -418,11 +484,11 @@ test('losing a committed pick response rereads without resubmitting and notifies
   assert.equal((await f.read(blue)).entries.find(e => e.id===third).pick_no,1);
 });
 
-test('no eligible pool explains what is missing instead of offering a dead setup form', async t => {
+test('fewer than three active golfers explains what is missing instead of offering a dead setup form', async t => {
   const f = await fixture(t);
-  await f.db.query("update public.tournament_memberships set team='silver' where tournament_id=$1 and status='active'",[f.tournament]);
-  const {page,calls} = await openTool(t,f,f.organizer,'admin');
-  await expect(page.getByText(/at least one other unassigned golfer/i)).toBeVisible();
+  await f.db.query('delete from public.tournament_memberships where tournament_id=$1 and not (user_id=any($2::uuid[]))',[f.tournament,f.golfers.slice(0,2)]);
+  const {page,calls} = await openTool(t,f,f.admin,'admin');
+  await expect(page.getByText(/two captains and at least one other active golfer/i)).toBeVisible();
   await expect(page.getByLabel('Blue captain',{exact:true})).toHaveCount(0);
   assert.deepEqual(calls.map(c => c.name), ['get_captain_draft']);
 });

@@ -9,10 +9,10 @@ import { commentaryForMatch, formatHomeDate, formatHomeDateRange, formatMatchupP
 import { renderMemberItinerary } from './member-itinerary.js?v=itinerary-tee-times-1';
 import { installWeekendNext } from './weekend-next.js?v=cup-rosters-1';
 import { installCupTeamRosters } from './cup-team-rosters.js?v=cup-rosters-1';
-import { installCupMatchups } from './cup-matchups.js?v=cup-rosters-1';
+import { installCupMatchups } from './cup-matchups.js?v=draft-handoff-1';
 import { initialCupResults, nativeCupPoints, readCupResults } from './cup-standings.js?v=cup-play-1';
 import { readWeekendMatch } from './weekend-next-cards.js?v=cup-play-1';
-import { installCompetitionTools, readCompetitionSummary } from './competition-hub.js?v=cup-rosters-1';
+import { installCompetitionTools, readCompetitionSummary } from './competition-hub.js?v=draft-handoff-1';
 import { avatarInitials, normalizeProfileInput, playerDisplayName, profileAvatarUrl, validateProfilePhoto } from './profile.js?v=player-name-1';
 import { onFileHandicap } from './profile-handicap.js?v=weekend-flow-1';
 import {

@@ -1,12 +1,13 @@
 # Hereford Cup email notifications
 
-Members manage their email under **Portal → More → Notifications**. Check **Draft pick emails** to receive an email when a captain picks you, or uncheck it and select **Save notification settings**. Saving changes a preference; it does not send a test message. The reminder and schedule-change checkboxes are independent. Active tournament administrators also have a new-member alert checkbox.
+Members manage their email under **Portal → More → Notifications**. **Draft pick emails** covers your own pick and, if you captain a side, your final team roster. Uncheck it and select **Save notification settings** to opt out. Saving does not send a test message. Reminders, schedule changes and administrator new-member alerts are independent.
 
 The sender is the existing dedicated Gmail account, using Google Apps Script `MailApp`. No paid messaging service, phone number, verification code or Gmail app password is required. Google lists a consumer Apps Script quota of **100 email recipients per day** ([current quotas](https://developers.google.com/apps-script/guides/services/quotas)). This is a recipient limit shared by the account, not unlimited delivery.
 
 ## What gets sent
 
 - A successful captain pick creates one job for the selected golfer, not the roster. A retry or reopening the draft does not create another alert for that pick. Old picks are not replayed.
+- When the last golfer is picked, each captain gets a different email from the player welcome: **Captain, here’s your Team Blue roster** (or White). It lists their own active team as it stood at the final pick, not the other side. The two captains receive separate messages, not a group email. The existing email sender handles these on its normal run. Starting the draft, replacing presets, and closing early do not send a captain recap; installation does not replay a past draft.
 - Active members can receive match and activity reminders 12 hours before the start, and notices for material schedule changes and cancellations.
 - A pending membership request notifies eligible active administrators of the same tournament. The recipients are not hard-coded.
 - Recipient addresses are resolved from Supabase Auth only by the protected email processor. Do not copy addresses into public tables, browser code, logs, screenshots or issues.

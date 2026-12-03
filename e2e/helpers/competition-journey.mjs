@@ -62,11 +62,29 @@ async function admin(page,key){
   if(await chooser.isVisible()) await chooser.selectOption(key);
   else {
     const menu=page.locator('#adminSectionLinks');
-    await menu.locator(`[data-admin-route="${({draft:'players',pairs:'rounds',skills:'tournament',completion:'tournament'})[key]}"]`).click();
+    await menu.locator(`[data-admin-route="${({draft:'players',roster:'players',pairs:'rounds',skills:'tournament',completion:'tournament'})[key]}"]`).click();
     await menu.locator(`[data-admin-route="${key}"]`).click();
   }
   await wait(`organizer reached ${key}`,async()=>(await page.locator('#adminContent').getAttribute('data-admin-route'))===key);
-  return key==='completion'?page.locator('#tournamentCompletionForm'):slot(page,key);
+  return key==='completion'?page.locator('#tournamentCompletionForm'):key==='roster'?page.locator('#activeMembers'):slot(page,key);
+}
+const presetSides=['silver','cardinal','cardinal','cardinal'];
+async function hasDraftSides(f,sides){
+  const rows=await f.read.memberships();
+  return f.players.every((p,i)=>rows.some(m=>m.tournament_id===f.tournament.id && m.user_id===p.id && m.status==='active' && m.team===sides[i]));
+}
+// Used by the standalone hosted archive journey and offline Chrome/PGlite exercise.
+export async function startFourPresetDraft(box,f){
+  const [blue,white,...pool]=f.players;
+  check(await hasDraftSides(f,presetSides),'expected four unchanged preseason teams');
+  await named(box,'Refresh').click();
+  for(const [label,value] of [['Blue captain',blue.id],['White captain',white.id],['First pick','cardinal'],['Pick order','alternating']]) await box.getByLabel(label,{exact:true}).selectOption(value);
+  await box.locator('summary').filter({hasText:'Participating pool'}).click();
+  for(const golfer of pool) await box.getByRole('checkbox',{name:`${golfer.name} · Team Blue`,exact:true}).check();
+  const review=box.getByRole('group',{name:'Preset teams that will change'});
+  check(await review.getByRole('listitem').count()===4 && await hasDraftSides(f,presetSides),'review did not move any of the four golfers');
+  await named(box,'Start draft').click(); await has(box,"Pick 1: Blue's turn.");
+  check(await hasDraftSides(f,['cardinal','silver',null,null]),'both captains changed sides and both pool golfers are available');
 }
 async function draft(f,p){
   const [blueCaptain,whiteCaptain,bluePartner,whitePartner]=f.players;
@@ -81,11 +99,16 @@ async function draft(f,p){
   }
   // Visit pairs before anyone has a team, then return to the same mounted tool after picks.
   const pair=await admin(p.organizer,'pairs'); await wait('empty pair planner loaded',()=>named(pair,'New match').isVisible());
+  const roster=await admin(p.organizer,'roster');
+  for (const [i,golfer] of f.players.entries()) {
+    const select=roster.locator('article').filter({has:p.organizer.getByText(golfer.name,{exact:true})}).getByRole('combobox',{name:'Tournament team',exact:true});
+    await select.selectOption(presetSides[i]);
+    await wait('fixture preset saved to the owned edition',async()=>(await f.read.memberships()).some(m=>m.user_id===golfer.id && m.team===presetSides[i]));
+  }
+  await revisitCup(p.member);
+  await verifyObserverRosters(p.member,f,{status:'not_started',cardinal:[whiteCaptain,bluePartner,whitePartner],silver:[blueCaptain]});
   const box=await admin(p.organizer,'draft');
-  for(const [label,id] of [['Blue captain',f.players[0].id],['White captain',f.players[1].id],['First pick','cardinal'],['Pick order','alternating']]) await box.getByLabel(label,{exact:true}).selectOption(id);
-  await box.locator('summary').filter({hasText:'Participating pool'}).click();
-  for(const golfer of f.players.slice(2)) await box.getByRole('checkbox',{name:golfer.name,exact:true}).check();
-  await named(box,'Start draft').click(); await has(box,"Pick 1: Blue's turn.");
+  await startFourPresetDraft(box,f);
   const white=await openCaptainTools(p.white); await has(white,"Pick 1: Blue's turn.");
   check(!(await named(white,'Confirm pick').count()),'off-turn captain has no pick control');
   const blue=await openCaptainTools(p.blue); await submitCaptainPick(blue,bluePartner); await has(blue,"Pick 2: White's turn.");
@@ -206,7 +229,7 @@ export async function playCompetitionWeekend(f,p){
   await saveDraftPickEmails(p.partner,f.tournament.id,true);
   await draft(f,p);
   await f.expandAndVerifyDraftEmails();
-  console.log('Draft alerts verified: two targeted jobs, one pending email for the opted-in pick; no other recipient or channel. Nothing was sent.');
+  console.log('Draft alerts verified: one pending player welcome and two private captain rosters. The other player opted out. Nothing was sent.');
   const nines=await score(f,p);const awards=await contests(f,p);
   const totals=await read(p.member,'points',f.tournament.id);check(same(totals,{blue:3,white:4,event_count:3,pending_count:0}),'confirmed total: Blue 3, White 4');
   await p.member.bringToFront();await named(p.member.locator('#memberNav'),'Home').click();
