@@ -21,7 +21,7 @@ test('More offers draft pick emails, not a phone-number, verification, consent o
   const f=await field(t),writes=[];const page=await openMixedPage(t,chrome,f,f.blue,'portal.html',writes);await more(page);
   const editor=form(page);await expect(editor).toBeVisible();
   assert.equal(await editor.locator('input[type=tel],input[autocomplete=one-time-code],[name=smsConsent],input[type=radio]').count(),0,'no text setup is shipped in this form');
-  await expect(editor.getByRole('checkbox',{name:/draft pick emails/i})).toBeVisible();
+  await expect(editor.getByRole('checkbox',{name:/draft pick emails/i})).toHaveAccessibleName(/when I.m picked.*my final team roster if I.m a captain/i);
   await expect(editor.getByRole('button',{name:'Save notification settings'})).toBeVisible();
   await expect(editor.locator('[data-admin-notification]')).toBeHidden();assert.deepEqual(writes,[]);
 });

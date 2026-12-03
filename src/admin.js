@@ -3,7 +3,7 @@ import { createCupPlanTee, individualCupNines, newCupPlanEntryError } from './cu
 import { createLegacyRoundSetup } from './cup-legacy-setup.js?v=cup-play-1';
 import { bindCupNine, cupNineError, cupPlanApplies, cupPlanHelp, newCupNine, singleNineBounds } from './match-planning.js?v=cup-rules-2027-1';
 import { onFileHandicap } from './profile-handicap.js?v=weekend-flow-1';
-import { installCompetitionTools, readCompetitionPlayers, readCompetitionSummary } from './competition-hub.js?v=cup-rosters-1';
+import { installCompetitionTools, readCompetitionPlayers, readCompetitionSummary } from './competition-hub.js?v=draft-handoff-1';
 import { readWeekendTarget, checkWeekendTarget, openWeekendTarget, verifyRetainedTarget, verifyNativeTarget, pinAdminData, adminCompetitionRoutes, unavailable } from './weekend-admin-target.js?v=skills-result-1';
 import { selectActiveTournament } from './member.js?v=member-role-1';
 import { isFirstVenueOnly, scrambleLocalStart, scrambleLockReason } from './texas-scramble-planner.js?v=cup-play-1';

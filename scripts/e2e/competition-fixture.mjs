@@ -60,39 +60,69 @@ const candidates = [
   ['white', 'White Captain Nominee', 12], ['member', 'Competition Player Three', 4], ['partner', 'Competition Player Four', 16],
 ];
 
-export function checkDraftEmailQueue(rows, { tournamentId, actorIds, optedOut, optedIn }, status) {
+function checkCaptainRosterBody(body, captain, pick, actors) {
+  check(typeof body === 'string', 'missing captain roster body');
+  const lines = body.trimEnd().split(/\r?\n/), closing = lines.pop();
+  const roster = lines.join('\n');
+  check(roster.includes(captain.name) && roster.includes(pick.name) && /[a-z]/i.test(closing),
+    'expected the captain and their selected teammate followed by a closing');
+  const message = body.toLowerCase();
+  check(actors.every(a => a.id === captain.id || a.id === pick.id || !message.includes(a.name.toLowerCase())),
+    'unexpected golfer in the captain roster email');
+}
+
+export function checkDraftEmailQueue(rows, { tournamentId, actors, players }, status) {
   check(Array.isArray(rows) && rows.every(j => uuid(j?.id) && j.tournament_id === tournamentId && j.status === status)
     && new Set(rows.map(j => j.id)).size === rows.length, 'unexpected job identity or queue state');
   const signups = rows.filter(j => j.notification_type !== 'draft_pick');
   check(signups.every(j => j.notification_type === 'new_member' && j.source_type === 'membership'
-    && j.recipient_user_id === null && actorIds.includes(j.source_id)) && new Set(signups.map(j => j.source_id)).size === signups.length,
+    && j.idempotency_key === `member-approval:${tournamentId}:${j.source_id}` && j.payload?.member_user_id === j.source_id
+    && j.recipient_user_id === null && actors.some(a => a.id === j.source_id)) && new Set(signups.map(j => j.source_id)).size === signups.length,
   'refusing non-fixture notification work');
-  const picks = rows.filter(j => j.notification_type === 'draft_pick');
-  check(optedOut !== optedIn && picks.length === 2 && [optedOut, optedIn].every(id =>
-    actorIds.includes(id) && picks.some(j => j.source_type === 'captain_draft' && j.source_id === id && j.recipient_user_id === id)),
-  'expected one targeted draft job for each of the two selected golfers');
+  const drafts = rows.filter(j => j.notification_type === 'draft_pick');
+  check(players.length === 4 && drafts.length === 4 && new Set(players.map(p => p.id)).size === 4
+    && players.every(p => actors.some(a => a.id === p.id)), 'expected four distinct owned draft recipients');
+  const [blueCaptain, whiteCaptain, optedOut, optedIn] = players;
+  const jobFor = (player, side) => {
+    const job = drafts.find(j => j.recipient_user_id === player.id);
+    check(job?.source_type === 'captain_draft' && job.source_id === player.id && job.payload?.side === side,
+      'expected a draft job targeting its own golfer and public side');
+    return job;
+  };
+  for (const [side, captain, pick] of [['Blue', blueCaptain, optedOut], ['White', whiteCaptain, optedIn]]) {
+    const chosen = jobFor(pick, side), roster = jobFor(captain, side);
+    const welcome = `You were selected for Team ${side} in the Hereford Cup captain draft.\n\n`
+      + 'Your captain has seen your swing and picked you anyway. Welcome aboard.';
+    check(!Object.hasOwn(chosen.payload, 'kind') && chosen.idempotency_key === `draft-pick:${tournamentId}:${pick.id}`
+      && chosen.subject === `You were drafted to Team ${side}` && chosen.body === welcome, 'expected the original selected-player job');
+    check(roster.payload.kind === 'captain_roster' && roster.idempotency_key === `draft-captain-roster:${tournamentId}:${captain.id}`
+      && roster.subject === `Captain, here’s your Team ${side} roster`, 'expected the final roster job for this captain');
+    checkCaptainRosterBody(roster.body, captain, pick, actors);
+  }
   for (const job of rows) {
-    const expectEmail = status === 'expanded' && job.notification_type === 'draft_pick' && job.recipient_user_id === optedIn;
+    const expectEmail = status === 'expanded' && job.notification_type === 'draft_pick' && job.recipient_user_id !== optedOut.id;
     check(Array.isArray(job.deliveries) && job.deliveries.length === (expectEmail ? 1 : 0), 'unexpected delivery count for a fixture job');
     if (expectEmail) {
       const [d] = job.deliveries;
-      check(d?.job_id === job.id && d.recipient_user_id === optedIn && d.channel === 'email' && d.status === 'pending' && d.attempt_count === 0,
-        'expected an unclaimed email row for the opted-in pick');
+      check(d?.job_id === job.id && d.recipient_user_id === job.recipient_user_id && d.channel === 'email'
+        && d.status === 'pending' && d.attempt_count === 0 && d.claimed_at === null && d.sent_at === null,
+        'expected an unclaimed email row for the targeted golfer');
     }
   }
 }
 
 // Installed only after the standalone preflight and seed. `rest` is already bound to loopback.
 export function draftEmailProbe(rest, owned, players) {
-  if (!owned.archiveLane || owned.weekendLane || owned.rulesLane) return;
-  const scope = { tournamentId: owned.tournamentId, actorIds: owned.actors.map(a => a.id), optedOut: players[2].id, optedIn: players[3].id };
+  if (!owned.archiveLane || owned.weekendLane || owned.rulesLane || owned.matchupsLane) return;
+  const scope = { tournamentId: owned.tournamentId, actors: owned.actors, players };
   const jobs = () => rest('notification_jobs', { tournament_id: eq(scope.tournamentId),
-    select: 'id,tournament_id,notification_type,source_type,source_id,recipient_user_id,status,deliveries:notification_deliveries(job_id,recipient_user_id,channel,status,attempt_count)' });
+    select: 'id,tournament_id,notification_type,source_type,source_id,recipient_user_id,status,idempotency_key,payload,subject,body,'
+      + 'deliveries:notification_deliveries(job_id,recipient_user_id,channel,status,attempt_count,claimed_at,sent_at)' });
   return async () => {
     const before = await jobs();
     checkDraftEmailQueue(before, scope, 'queued');
     // The RPC has a limit, not a tournament argument. Refuse even one queued ID
-    // outside the two picks and this fixture's signup notices. Never claim or dispatch.
+    // outside the verified picks, captain rosters and owned signup notices. Never claim or dispatch.
     const other = await rest('notification_jobs', { status: 'eq.queued', id: `not.${inList(before.map(j => j.id))}`, select: 'id', limit: '1' });
     check(Array.isArray(other) && other.length === 0, 'refusing expansion with unrelated queued work');
     await rest('rpc/expand_notification_jobs', {}, { method: 'POST', body: { target_limit: before.length } });

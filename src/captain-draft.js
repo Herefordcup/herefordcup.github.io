@@ -74,16 +74,15 @@ function selectField(parent, title, choices, value) {
 }
 
 function setupForm(roster, saved, start) {
-  const unassigned = roster.filter(p => p.team===null);
-  const captainsNeeded = Object.keys(sides).filter(side => !roster.some(p => p.team===side)).length;
-  if (unassigned.length <= captainsNeeded) {
-    return element('p','A draft needs two active captains on compatible sides and at least one other unassigned golfer. Review the active roster, then refresh.');
+  if (roster.length < 3) {
+    return element('p','A draft needs two captains and at least one other active golfer. Review the active roster, then refresh.');
   }
+  const choices = roster.map(p => [p.id, sides[p.team] ? `${p.name} · Team ${sides[p.team]}` : p.name]);
   const form = element('form',null,'stack-form');
   const fields = element('div',null,'admin-fields');
-  form.append(element('p','Choose the two captains and only the golfers who will be drafted. Existing team assignments stay in place.'),fields);
+  form.append(element('p','Choose two captains and the golfers they’ll draft. When you start, the captains take the sides you choose. Golfers in the pool come off their current teams until picked. Everyone else stays put.'),fields);
   const captains = Object.entries(sides).map(([side,name]) => selectField(fields,`${name} captain`,
-    [['','Choose a captain'],...roster.filter(p => p.team===null || p.team===side).map(p => [p.id,p.name])],saved[side]));
+    [['','Choose a captain'],...choices],saved[side]));
   const first = selectField(fields,'First pick',[['','Choose a side'],...Object.entries(sides)],saved.first);
   const order = selectField(fields,'Pick order',[['alternating','Alternating'],['snake','Snake']],saved.order);
   const pool = element('details');
@@ -92,17 +91,20 @@ function setupForm(roster, saved, start) {
   pool.addEventListener('toggle',() => { if (pool.isConnected) saved.poolOpen=pool.open; });
   const group = element('fieldset');
   group.append(element('legend','Select participating golfers'));
-  const checks = unassigned.map(p => {
+  const checks = choices.map(([id,text]) => {
     const label = element('label',null,'check-label');
     const check = element('input');
-    check.type='checkbox'; check.value=p.id; check.checked=saved.pool.has(p.id);
-    label.append(check,document.createTextNode(p.name)); group.append(label);
+    check.type='checkbox'; check.value=id; check.checked=saved.pool.has(id);
+    label.append(check,document.createTextNode(text)); group.append(label);
     return check;
   });
   pool.append(summary,group);
+  const preview=element('fieldset');
+  const changes=element('ul');
+  preview.append(element('legend','Preset teams that will change'),changes);
   const submit = button('Start draft',true);
   submit.type='submit';
-  form.append(pool,submit);
+  form.append(pool,preview,submit);
 
   function sync() {
     const [blue,white] = captains.map(select => select.value);
@@ -115,14 +117,23 @@ function setupForm(roster, saved, start) {
     }
     Object.assign(saved,{ cardinal:blue,silver:white,first:first.value,order:order.value,
       pool:new Set(checks.filter(c => !c.disabled && c.checked).map(c => c.value)) });
+    const participants=roster.filter(p=>p.id===blue || p.id===white || saved.pool.has(p.id));
+    const replacements=[];
+    for (const p of participants) {
+      const target=p.id===blue?'cardinal':p.id===white?'silver':null;
+      if (p.team && target!==p.team) replacements.push(element('li',`${p.name}: Team ${sides[p.team]} → ${target?`Team ${sides[target]} (captain)`:'available to pick'}`));
+    }
+    changes.replaceChildren(...replacements);
+    preview.hidden=!replacements.length;
     summary.textContent=`Participating pool (${saved.pool.size} selected)`;
     submit.disabled=!blue || !white || blue===white || !saved.first || !saved.pool.size;
+    return replacements.length ? Object.fromEntries(participants.map(p=>[p.id,p.team])) : null;
   }
   form.addEventListener('change',sync);
   form.addEventListener('submit',e => {
-    e.preventDefault(); sync();
+    e.preventDefault(); const expected=sync();
     if (!submit.disabled) start({ blue_captain_id:saved.cardinal,white_captain_id:saved.silver,pool_ids:[...saved.pool],
-      first_side:saved.first,pick_order:saved.order });
+      first_side:saved.first,pick_order:saved.order,...(expected?{expected_teams:expected}:{}) });
   });
   sync();
   return form;

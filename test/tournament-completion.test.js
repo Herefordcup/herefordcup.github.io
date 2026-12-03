@@ -132,7 +132,7 @@ test('administrator completion requires an exact typed confirmation and refreshe
   assert.match(adminScript, /confirmation !== completionPhrase\(tournament\)/);
   assert.match(adminScript, /await completeTournamentArchive\(tournament\.id\)/);
 
-  assert.match(html, /src\/admin\.js\?v=cup-rosters-1/);
+  assert.match(html, /src\/admin\.js\?v=draft-handoff-1/);
   assert.match(adminScript, /admin-helpers\.js\?v=competition-2027-1/);
   assert.match(adminScript, /supabase\.js\?v=email-notices-1/);
 });
