@@ -38,15 +38,21 @@ after(async () => {
 // This is the real website with only the data transport replaced. No network passthrough.
 async function open(
   t,
-  { path = 'index.html', width = 390, height = 844, now = '2027-03-20T14:00:00Z', init = '' } = {}
+  { path = 'index.html', width = 390, height = 844, deviceScaleFactor = 1, now = '2027-03-20T14:00:00Z', init = '' } = {}
 ) {
   const page = await browser.newPage({
     viewport: { width, height },
+    deviceScaleFactor,
     timezoneId: 'Asia/Tokyo',
     serviceWorkers: 'block',
     reducedMotion: 'reduce',
   });
   const errors = [];
+  const landscapes = [];
+  page.on('request', request => {
+    const { pathname } = new URL(request.url());
+    if (pathname.startsWith('/assets/pinehurst/sandhills')) landscapes.push(pathname);
+  });
   page.on('pageerror', (err) => errors.push(err.message));
   await page.clock.install({ time: new Date(now) });
   await page.addInitScript(`window.state={calls:[], archive:[], feed:${JSON.stringify(sample)}};${init}`);
@@ -69,7 +75,12 @@ async function open(
       return js(`
       export * from './supabase.js?base';
       const s=window.state;
-      export const loadPublicTournamentPreview=async()=>{s.calls.push('feed');if(s.fail)throw new Error('Offline');return structuredClone(s.feed);};
+      export const loadPublicTournamentPreview=async()=>{
+        s.calls.push('feed');
+        if(s.holdFeed)await new Promise(resolve=>{window.releaseFeed=resolve;});
+        if(s.fail)throw new Error('Offline');
+        return structuredClone(s.feed);
+      };
       export const loadLegacyArchive=async options=>{
         s.calls.push(options?.summaryOnly?'summary':options?.year||'full');
         const rows=structuredClone(s.archive);
@@ -103,8 +114,136 @@ async function open(
   });
   await page.goto(`${origin}/${path}`);
   await page.evaluate(() => document.fonts.ready);
+  page.landscapes = landscapes;
   return page;
 }
+
+test('standings show the age of the last successful read outside Details, not the age of a score', async t => {
+  const p = await open(t, { now: '2027-02-01T14:30:00Z' });
+  const age = p.locator('#standings #scoreAge');
+  await expect(p.locator('#previewStatus')).toHaveAttribute('data-state', 'ready');
+  await expect(age).toBeVisible({ timeout: 1200 });
+  await expect(age).toHaveText('Updated just now');
+  await expect(age).toHaveAttribute('data-freshness', 'fresh');
+  await expect(age).toHaveAttribute('title', /9:30 AM ET/);
+  const firstRead = await age.getAttribute('datetime');
+  await expect(p.locator('#scoreDetail')).toBeHidden();
+  await p.clock.fastForward(61_000);
+  await expect(age).toHaveText('Last updated 1 minute ago');
+  await p.clock.fastForward(120_000);
+  await expect(age).toHaveText('Last updated 3 minutes ago');
+  await expect(age).toHaveAttribute('data-freshness', 'aging');
+  assert.equal(await age.getAttribute('datetime'), firstRead);
+  assert.equal(await p.evaluate(() => state.calls.filter(c => c === 'feed').length), 1);
+  await p.clock.fastForward(121_000);
+  await expect(age).toHaveText('Updated just now');
+  assert.notEqual(await age.getAttribute('datetime'), firstRead);
+  await expect(p.locator('#scoreRetry')).toBeHidden();
+  await expect(p.locator('#cardinalTotal')).toHaveText('6½');
+});
+
+test('Retry reads the public standings once, keeping the last score, timestamp and selected day until success', async t => {
+  const p = await open(t, { width: 320 });
+  const age = p.locator('#scoreAge'), status = p.locator('#previewStatus');
+  const retry = p.getByRole('button', { name: 'Retry', exact: true });
+  await p.getByRole('tab', { name: /Fri/ }).click();
+  const firstRead = await age.getAttribute('datetime');
+  await p.evaluate(() => { state.fail = true; state.feed.totals.blue = 8; });
+  await p.clock.fastForward(61_000);
+  await expect(status).toHaveAttribute('data-state', 'stale');
+  await expect(retry).toBeVisible({ timeout: 1200 });
+  await expect(age).toHaveText('Last updated 1 minute ago');
+  await expect(age).toHaveAttribute('data-freshness', 'stale');
+  await expect(age).toHaveAttribute('datetime', firstRead);
+  await expect(p.locator('#cardinalTotal')).toHaveText('6½');
+  await expect(p.locator('#scoreDetail')).toBeHidden();
+  await p.evaluate(() => { state.fail = false; state.holdFeed = true; });
+  await retry.click();
+  await expect(p.locator('#scoreRetry')).toBeDisabled();
+  await p.locator('#scoreRetry').dispatchEvent('click');
+  await expect(age).toHaveAttribute('datetime', firstRead);
+  await expect(p.locator('#cardinalTotal')).toHaveText('6½');
+  assert.deepEqual(await p.evaluate(() => state.calls.slice().sort()), ['feed','feed','feed','summary']);
+  await p.evaluate(() => window.releaseFeed());
+  await expect(status).toHaveAttribute('data-state', 'ready');
+  await expect(retry).toBeHidden();
+  await expect(age).toHaveText('Updated just now');
+  await expect(p.locator('#cardinalTotal')).toHaveText('8');
+  await expect(p.locator('#sessionTabs [aria-selected=true]')).toContainText('Fri, Mar 19');
+});
+
+test('losing connectivity warns immediately, retires a pending read and refreshes on reconnection', async t => {
+  const p = await open(t, { width: 320 });
+  const status = p.locator('#previewStatus'), retry = p.locator('#scoreRetry');
+  await expect(status).toHaveAttribute('data-state', 'ready');
+  const firstRead = await p.locator('#scoreAge').getAttribute('datetime');
+  await p.evaluate(() => { state.holdFeed = true; dispatchEvent(new Event('online')); });
+  await p.waitForFunction(() => Boolean(window.releaseFeed));
+  await p.context().setOffline(true);
+  await expect(status).toHaveText('Connection lost', { timeout: 1500 });
+  await expect(retry).toBeVisible();
+  await expect(retry).toBeEnabled();
+  await expect(p.locator('#scoreAge')).toHaveAttribute('datetime', firstRead);
+  await expect(p.locator('#scoreAge')).toHaveText('Last updated 10:00 AM ET');
+  assert.ok(await p.locator('#scoreAge').evaluate(el => el.clientHeight <= parseFloat(getComputedStyle(el).lineHeight) + 1),
+    'Keep the time zone on the same line as the last update on a 320px phone');
+  await expect(p.locator('#cardinalTotal')).toHaveText('6½');
+  await p.evaluate(() => { state.holdFeed = false; state.feed.totals.blue = 9; });
+  await p.context().setOffline(false);
+  await expect(p.locator('#cardinalTotal')).toHaveText('9');
+  await expect(status).toHaveAttribute('data-state', 'ready');
+  await expect(retry).toBeHidden();
+  await p.evaluate(async () => { state.feed.totals.blue = 3; window.releaseFeed(); await new Promise(requestAnimationFrame); });
+  await expect(p.locator('#cardinalTotal')).toHaveText('9');
+});
+
+test('a stalled initial read offers Retry without inventing a refresh time or reviving a withdrawn tournament', async t => {
+  const p = await open(t, { init: 'state.holdFeed = true;' });
+  await p.waitForFunction(() => Boolean(window.releaseFeed));
+  await p.clock.fastForward(20_000);
+  await expect(p.locator('#scoreRetry')).toBeVisible({ timeout: 1200 });
+  await expect(p.locator('#scoreAge')).toBeHidden();
+  await expect(p.locator('#cardinalTotal')).toHaveText('—');
+  await p.evaluate(() => { state.holdFeed = false; state.feed = null; });
+  await p.locator('#scoreRetry').click();
+  await expect(p.locator('#previewStatus')).toHaveAttribute('data-state', 'empty');
+  await expect(p.locator('#scoreRetry')).toBeHidden();
+  await p.evaluate(async feed => { state.feed = feed; window.releaseFeed(); await new Promise(requestAnimationFrame); }, sample);
+  await expect(p.locator('#scoreAge')).toBeHidden();
+  await expect(p.locator('#previewStatus')).toHaveAttribute('data-state', 'empty');
+});
+
+test('the pre-trip caption distinguishes the actual first tee from official Cup play in Eastern time', async t => {
+  const p = await open(t, { now: '2027-03-17T15:52:00Z', width: 320 });
+  const caption = p.locator('#teeCaption');
+  await expect(caption).toBeVisible({ timeout: 1200 });
+  await expect(caption).toContainText('First tee · Thursday, March 18');
+  await expect(caption).toContainText('Official Cup competition begins Friday.');
+  await expect(p.getByRole('timer')).toHaveAccessibleDescription(/First tee.*Thursday, March 18.*Friday/);
+  await expect(p.locator('.countdown')).toHaveAttribute('title', 'First tee: Mar 18 at 11:52 AM ET');
+  const targetMs = await p.evaluate(() => {
+    const [d, h, m, s] = [...document.querySelectorAll('.countdown b')].map(el => Number(el.textContent));
+    return Date.now() + (((d * 24 + h) * 60 + m) * 60 + s) * 1000;
+  });
+  assert.ok(Math.abs(targetMs - Date.parse('2027-03-18T15:52:00Z')) < 2500);
+  // A public schedule edit can move both dates. The browser is in Tokyo.
+  await p.evaluate(() => {
+    state.feed.events[0].timePrecision = 'tbd';
+    state.feed.events[1].isCompetitive = false;
+    state.feed.events[2].isCompetitive = true;
+    dispatchEvent(new Event('online'));
+  });
+  await expect(caption).toContainText('First tee · Friday, March 19');
+  await expect(caption).toContainText('Official Cup competition begins Saturday.');
+  await p.evaluate(() => { state.feed.events = []; dispatchEvent(new Event('online')); });
+  await expect(caption).toBeHidden();
+  await expect(p.locator('.countdown')).toBeHidden();
+  await p.evaluate(events => { state.feed.events = events; dispatchEvent(new Event('online')); }, events);
+  await expect(caption).toBeVisible();
+  await p.clock.fastForward(24 * 60 * 60 * 1000);
+  await expect(p.locator('#nextTee')).toBeVisible();
+  await expect(caption).toBeHidden();
+});
 
 test('Friday keeps Day 1 beside Today even when Tokyo is already on Saturday', async (t) => {
   const p = await open(t, { width: 320, now: '2027-03-20T01:00:00Z' });
@@ -267,6 +406,26 @@ test('withdrawal retires an open results sheet and leaves full Past Trips naviga
   await expect(p.locator('#legacy-tab-2026')).toHaveAttribute('aria-selected', 'true');
 });
 
+test('high-density phones download just the intermediate Pinehurst artwork, keeping the small and large choices', async t => {
+  for (const [width, deviceScaleFactor, expected, pixels] of [
+    [390, 3, 'sandhills-1200.webp', 1200],
+    [430, 3, 'sandhills-1200.webp', 1200],
+    [390, 2, 'sandhills-small.webp', 960],
+    [1440, 2, 'sandhills.webp', 2100],
+  ]) {
+    const page = await open(t, { width, deviceScaleFactor, now: '2027-02-01T12:00:00Z' });
+    const image = await page.locator('#heroScene').evaluate(async element => {
+      await element.decode();
+      const bitmap = await createImageBitmap(element);
+      const size = bitmap.width;
+      bitmap.close();
+      return { size, path: new URL(element.currentSrc).pathname };
+    });
+    assert.deepEqual(image, { size: pixels, path: `/assets/pinehurst/${expected}` });
+    assert.deepEqual(page.landscapes, [image.path]);
+  }
+});
+
 test('invitation uses real dates and countdown; public controls and large point totals fit', async (t) => {
   const p = await open(t, { now: '2027-03-17T14:50:59Z', init: 'state.feed.totals={blue:23.5,white:19.5};' });
   await expect(p.locator('#heroTitle')).toContainText('Pinehurst');
@@ -325,6 +484,76 @@ test('published results open on the newest completed trip, link to each year, an
   await expect(p.locator('#legacy-tab-2026')).toHaveAttribute('aria-selected', 'true');
   await expect(p.locator('#legacy-tab-2027')).toBeVisible();
 });
+test('Past Trips starts on Results: only opening Photos requests links for the chosen published year', async t => {
+  const p = await open(t, {
+    path: 'past-trips.html?year=2025', width: 320,
+    init: `state.archive=[
+      {edition_year:2024,venue:'Unpublished',published:false,legacy_photos:[{caption:'Private'}]},
+      {edition_year:2025,venue:'Frisco',status:'completed',legacy_photos:[{caption:'Team shot'}]},
+      {edition_year:2026,venue:'Kiawah',status:'completed',legacy_photos:[{caption:'Clubhouse'}]}];`,
+  });
+  const results = p.getByRole('tab', { name: 'Results', exact: true });
+  const photos = p.getByRole('tab', { name: 'Photos', exact: true });
+  await expect(p.locator('#legacy-tab-2025')).toHaveAttribute('aria-selected', 'true');
+  assert.deepEqual(await p.evaluate(() => state.calls), ['full']);
+  await expect(results).toHaveAttribute('aria-selected', 'true');
+  await expect(p.locator('#legacyGallery')).toBeHidden();
+  await expect(p.getByRole('tab', { name: /2024/ })).toHaveCount(0);
+  await p.locator('#legacy-tab-2026').click();
+  await expect(p.locator('#legacyDetails')).toContainText('Kiawah');
+  assert.deepEqual(await p.evaluate(() => state.calls), ['full']);
+  await results.press('ArrowRight');
+  await expect(photos).toBeFocused();
+  await expect(photos).toHaveAttribute('aria-selected', 'true');
+  await expect(p.getByRole('tabpanel', { name: 'Photos', exact: true })).toBeVisible();
+  await expect(p.locator('#legacyDetails')).toBeHidden();
+  await expect(p.locator('#legacyGallery img')).toHaveAttribute('alt', 'Clubhouse');
+  assert.deepEqual(await p.evaluate(() => state.calls), ['full', 'Clubhouse']);
+  await photos.press('Home');
+  await expect(results).toBeFocused();
+  await expect(p.getByRole('tabpanel', { name: 'Results', exact: true })).toBeVisible();
+  await expect(p.locator('#legacyGallery')).toBeHidden();
+  await results.press('End');
+  await expect(photos).toBeFocused();
+  await expect(p.locator('#legacyGallery button')).toBeVisible();
+  assert.deepEqual(await p.evaluate(() => state.calls), ['full', 'Clubhouse']);
+  await photos.press('ArrowLeft');
+  await p.locator('#legacy-tab-2026').press('ArrowLeft');
+  await expect(p.locator('#legacy-tab-2025')).toBeFocused();
+  await expect(p.locator('#legacyDetails')).toContainText('Frisco');
+  assert.deepEqual(await p.evaluate(() => state.calls), ['full', 'Clubhouse']);
+});
+
+test('returning to Photos renews expired links, never while looking at Results', async t => {
+  const p = await open(t, {
+    path: 'past-trips.html',
+    init: `state.archive = [{ edition_year:2026, venue:'Kiawah', status:'completed', legacy_photos:[{caption:'Gallery'}] }];`,
+  });
+  const photos = p.getByRole('tab', { name: 'Photos' });
+  await photos.click();
+  await expect(p.locator('#legacyGallery button')).toBeEnabled();
+  await p.getByRole('tab', { name: 'Results' }).click();
+  await p.clock.fastForward(3_600_000);
+  assert.deepEqual(await p.evaluate(() => state.calls), ['full', 'Gallery']);
+  await photos.click();
+  await expect(p.locator('#legacyGallery button')).toBeEnabled();
+  assert.deepEqual(await p.evaluate(() => state.calls), ['full', 'Gallery', 'Gallery']);
+});
+
+test('both archive views fit a short phone above the scorecards for the five published trips', async t => {
+  const p = await open(t, {
+    path: 'past-trips.html', width: 320, height: 568,
+    init: `state.archive = ['Barefoot','Innisbrook','PGA Frisco','Kiawah','Pinehurst'].map((venue, i) =>
+      ({ edition_year:2023 + i, venue, status:i === 4 ? 'planned' : 'completed' }));`,
+  });
+  await expect(p.locator('#legacyViews')).toBeVisible();
+  for (const tab of await p.locator('#legacyViews button').all()) {
+    const { y, height } = await tab.boundingBox();
+    assert.ok(height >= 44 && y + height <= 568, `Tab extends to ${y + height}px`);
+  }
+  assert.deepEqual(await p.evaluate(() => state.calls), ['full']);
+});
+
 test('photo links are requested only on the selected archive tab; slow and missing ones cannot replace the new gallery', async (t) => {
   const p = await open(t, {
     path: 'past-trips.html',
@@ -333,6 +562,7 @@ test('photo links are requested only on the selected archive tab; slow and missi
     {edition_year:2026,venue:'Kiawah',status:'completed',legacy_photos:[{caption:'Late'}]},
     {edition_year:2027,venue:'Pinehurst',status:'planned',legacy_photos:[]}];`,
   });
+  await p.getByRole('tab', { name: 'Photos', exact: true }).click();
   await p.waitForFunction(() => typeof window.releaseOld === 'function');
   assert.deepEqual(await p.evaluate(() => window.state.calls), ['full', 'Late']);
   await p.locator('#legacy-tab-2025').click();
@@ -344,6 +574,11 @@ test('photo links are requested only on the selected archive tab; slow and missi
   await expect(p.locator('#legacyPhotoDialog')).toBeVisible();
   await p.keyboard.press('Escape');
   await expect(p.locator('#legacyPhotoDialog')).toBeHidden();
+  await expect(p.locator('#legacyGallery button')).toBeFocused();
+  await p.locator('#legacy-tab-2027').click();
+  await expect(p.locator('#legacyGallery')).toContainText('No photos published for this trip.');
+  await expect(p.locator('#legacyGallery img')).toHaveCount(0);
+  assert.deepEqual(await p.evaluate(() => state.calls), ['full', 'Late', 'Current', 'Missing']);
 });
 test('concurrent first public reads share a single SDK client with sign-in', async (t) => {
   const page = await open(t);

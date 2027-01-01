@@ -3,6 +3,7 @@ import { formatHomeDate, formatHomeDateRange, formatItineraryTime } from './home
 
 const byId = (id) => document.getElementById(id);
 const clock = document.querySelector('.countdown');
+const caption = byId('teeCaption');
 const digits = [...clock.querySelectorAll('b')];
 const set = (element, value) => {
   if (element.textContent !== value) element.textContent = value;
@@ -20,9 +21,14 @@ function headline(element, name, italic) {
   }
 }
 
+export function firstCompetition(groups) {
+  return groups.flatMap(group => group.items).find(item => item.kind === 'event' && item.data.isCompetitive)?.data;
+}
+
 export function tick(now) {
   const values = countdownTo(countdownTarget, now);
   clock.hidden = !values;
+  if (!values) caption.hidden = true;
   values?.forEach((n, i) => set(digits[i], String(n).padStart(2, '0')));
 }
 
@@ -34,9 +40,22 @@ export function renderInvitation(tournament, groups, now) {
   byId('intro').hidden = Boolean(today);
   byId('nextTee').hidden = !today;
   countdownTarget = state?.countdown ? state.first : null;
+  caption.hidden = !destination || !countdownTarget;
+  if (!caption.hidden) {
+    const teeDate = formatHomeDate(countdownTarget, { weekday: 'long', month: 'long' });
+    const competition = firstCompetition(groups);
+    const weekday = competition && formatHomeDate(competition.startsAt, { weekday: 'long', month: undefined, day: undefined });
+    set(caption.querySelector('strong'), `First tee · ${teeDate}`);
+    set(caption.querySelector('span'), weekday ? `Official Cup competition begins ${weekday}.` : '');
+  } else {
+    set(caption.querySelector('strong'), '');
+    set(caption.querySelector('span'), '');
+  }
   tick(now);
   if (countdownTarget) {
     clock.title = `First tee: ${formatHomeDate(countdownTarget)} at ${formatItineraryTime(countdownTarget)} ET`;
+  } else {
+    clock.removeAttribute('title');
   }
   if (!today) {
     set(byId('editionLabel'), destination ? 'The 5th Hereford Cup' : 'Annual match play');

@@ -15,7 +15,7 @@ test('each entrypoint is versioned while unchanged scoring imports retain their 
     const featurePage = ['portal','admin'].includes(page);
 
     const usesTeeTimes = page === 'index' || page === 'portal';
-    const pageKey = usesTeeTimes ? 'pinehurst-days-1' : dataKey;
+    const pageKey = !featurePage ? 'cup-polish-1' : page === 'portal' ? 'pinehurst-days-1' : dataKey;
     const teeTimeKey = 'itinerary-tee-times-1';
     assert.ok(html.includes(`src="src/${entry}.js?v=${pageKey}"`), `${page} loads this release's entrypoint`);
     if (usesTeeTimes) assert.ok(html.includes(`href="itinerary-tee-times.css?v=${teeTimeKey}"`), 'both itinerary pages load the compact time styles');

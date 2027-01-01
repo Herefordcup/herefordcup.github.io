@@ -2,11 +2,13 @@ import { formatMatchStatus } from './scoring.js';
 import { formatHomeDate, formatHomeDateRange, formatItineraryTime, formatPublicPoints, groupPublicSchedule, hasPublishedPublicPairings } from './home.js?v=itinerary-1';
 import { teeTimeColumn, firstItineraryStart } from './itinerary-tee-times.js?v=itinerary-tee-times-1';
 import { loadLegacyArchive, loadPublicTournamentPreview } from './supabase.js?v=pinehurst-weekend-1';
-import { renderLegacyWinners } from './legacy.js?v=pinehurst-weekend-1';
-import { renderInvitation, tick } from './invitation.js?v=pinehurst-days-1';
+import { renderLegacyWinners } from './legacy.js?v=cup-polish-1';
+import { firstCompetition, renderInvitation, tick } from './invitation.js?v=cup-polish-1';
 import { itineraryDayLabel } from './trip-clock.js?v=pinehurst-days-1';
 
 const previewStatus = document.querySelector('#previewStatus');
+const scoreAge = document.querySelector('#scoreAge');
+const scoreRetry = document.querySelector('#scoreRetry');
 const tournamentMeta = document.querySelector('#tournamentMeta');
 const sessionTabs = document.querySelector('#sessionTabs');
 const matchList = document.querySelector('#matchList');
@@ -121,8 +123,9 @@ function itineraryCard(event, upcoming) {
 let feed = null;
 let selection = null;
 let clockState = null;
-let inFlight = false;
+let inFlight = null;
 let refreshAfter = 0;
+let lastSuccessfulRead = null;
 let lastRender = '';
 
 function renderActiveDay() {
@@ -211,6 +214,12 @@ function renderUnknownTotals() {
 
 function renderPreviewMessage(message, state) {
   feed = null;
+  lastSuccessfulRead = null;
+  scoreAge.hidden = true;
+  scoreAge.removeAttribute('datetime');
+  scoreAge.removeAttribute('title');
+  delete scoreAge.dataset.freshness;
+  scoreAge.textContent = '';
   selection = null;
   lastRender = '';
   previewStatus.textContent = message;
@@ -236,31 +245,73 @@ function updateSchedule(now, changed = false) {
   else if (previous?.next?.start !== clockState.next?.start) renderActiveDay();
 }
 
+// A successful public read, not a change in points, starts the freshness clock.
+function showScoreAge(now) {
+  if (!lastSuccessfulRead) return;
+  const minutes = Math.max(0, Math.floor((now - lastSuccessfulRead.at) / 60_000));
+  const stale = previewStatus.dataset.state === 'stale';
+  const freshness = stale ? 'stale' : minutes ? 'aging' : 'fresh';
+  let label = stale ? `Last updated ${lastSuccessfulRead.time}` : 'Updated just now';
+  if (minutes) {
+    const amount = minutes < 60 ? minutes : Math.floor(minutes / 60);
+    const unit = minutes < 60 ? 'minute' : 'hour';
+    label = `Last updated ${amount} ${unit}${amount === 1 ? '' : 's'} ago`;
+  }
+  if (scoreAge.textContent !== label) scoreAge.textContent = label;
+  if (scoreAge.dataset.freshness !== freshness) scoreAge.dataset.freshness = freshness;
+}
+
 function scoreInfo(preview) {
   const {tournament, totals} = preview;
   const named = tournament.status === 'live' ? 'In play' : clockState.inTrip ? 'Cup weekend' : tournament.status === 'setup' ? 'Preseason' : 'Upcoming';
   const blue = totals?.blue, white = totals?.white;
-  const competition = scheduleGroups.flatMap(group => group.items).find(item => item.kind === 'event' && item.data.isCompetitive);
+  const competition = firstCompetition(scheduleGroups);
   let summary = 'Official schedule and finalized results';
   if (clockState.today < tournament.startsOn && competition) {
-    const start = competition.data;
-    summary = `Cup play begins ${formatHomeDate(start.startsAt, {weekday:'long',month:'long'})} at ${start.title}.`;
+    summary = `Cup play begins ${formatHomeDate(competition.startsAt, {weekday:'long',month:'long'})} at ${competition.title}.`;
   } else if (Number.isFinite(blue) && Number.isFinite(white)) {
     const lead = Math.abs(blue-white);
     summary = lead ? `Team ${blue > white ? 'Blue' : 'White'} leads by ${formatPublicPoints(lead)} ${lead === 1 ? 'point' : 'points'}.` : 'All square.';
   }
   document.querySelector('#scoreSummary').textContent = summary;
-  tournamentMeta.textContent = `${tournament.name} · ${formatHomeDateRange(tournament.startsOn,tournament.endsOn)} · Updated ${formatItineraryTime(Date.now())} ET`;
+  const at = Date.now();
+  const updated = `${formatItineraryTime(at)} ET`;
+  lastSuccessfulRead = { at, time: updated };
+  tournamentMeta.textContent = `${tournament.name} · ${formatHomeDateRange(tournament.startsOn,tournament.endsOn)} · Updated ${updated}`;
+  scoreAge.dateTime = new Date(at).toISOString();
+  scoreAge.title = `Last updated ${formatHomeDate(at)} at ${updated}`;
+  scoreAge.hidden = false;
   previewStatus.textContent = named;
   previewStatus.dataset.state = 'ready';
+  showScoreAge(at);
+}
+
+function showReadFailure(offline = false) {
+  if (!feed || !lastRender) {
+    renderPreviewMessage('Tournament preview is temporarily unavailable.', 'unavailable');
+  } else {
+    previewStatus.dataset.state = 'stale';
+    previewStatus.textContent = 'Last update unavailable';
+  }
+  if (offline) previewStatus.textContent = 'Connection lost';
+  scoreRetry.hidden = false;
+  showScoreAge(Date.now());
 }
 
 async function startPublicPreview() {
   if (inFlight || document.hidden) return;
-  inFlight = true;
+  const read = loadPublicTournamentPreview();
+  inFlight = read;
+  const retryFocused = document.activeElement === scoreRetry;
+  scoreRetry.disabled = true;
   const retryHistory = historyFailed;
+  // Phones can stay "online" with no usable signal. Don't let a stalled read
+  // lock out Retry, or apply its response after the next refresh.
+  let deadline;
   try {
-    const preview = await loadPublicTournamentPreview();
+    const timeout = new Promise((_, reject) => { deadline = setTimeout(reject, 15_000); });
+    const preview = await Promise.race([read, timeout]);
+    if (inFlight !== read) return;
     const tournament = preview?.tournament;
     const previous = feed?.tournament;
     const editionChanged = previous && (
@@ -286,14 +337,19 @@ async function startPublicPreview() {
     pairingNotice.hidden = hasPublishedPublicPairings(preview.matches ?? []);
     lastRender = signature;
   } catch {
-    if (!feed || !lastRender) renderPreviewMessage('Tournament preview is temporarily unavailable.', 'unavailable');
-    else {
-      previewStatus.dataset.state = 'stale';
-      previewStatus.textContent = 'Last update unavailable';
-    }
+    if (inFlight === read) showReadFailure(!navigator.onLine);
   } finally {
-    refreshAfter = Date.now() + (!feed || previewStatus.dataset.state === 'stale' || clockState?.inTrip || feed.tournament.status === 'live' ? 60_000 : 300_000);
-    inFlight = false;
+    clearTimeout(deadline);
+    if (inFlight === read) {
+      inFlight = null;
+      const failed = ['stale', 'unavailable'].includes(previewStatus.dataset.state);
+      scoreRetry.hidden = !failed;
+      scoreRetry.disabled = false;
+      if (retryFocused && document.activeElement === document.body) {
+        (scoreRetry.hidden ? document.querySelector('#scoreToggle') : scoreRetry).focus({preventScroll:true});
+      }
+      refreshAfter = Date.now() + (!feed || failed || clockState?.inTrip || feed.tournament.status === 'live' ? 60_000 : 300_000);
+    }
   }
 }
 
@@ -303,15 +359,24 @@ function heartbeat() {
   if (document.hidden) return;
   const now = Date.now();
   if (now >= refreshAfter) void startPublicPreview();
+  showScoreAge(now);
   const minute = Math.floor(now / 60_000);
   if (previousMinute !== minute) {
     updateSchedule(now);
     previousMinute = minute;
   } else tick(now);
 }
+scoreRetry.addEventListener('click', startPublicPreview);
 setInterval(heartbeat, 1000);
 document.addEventListener('visibilitychange', heartbeat);
 window.addEventListener('pageshow', heartbeat);
+window.addEventListener('offline', () => {
+  // A response from before the disconnect must not replace a newer reading.
+  inFlight = null;
+  scoreRetry.disabled = false;
+  refreshAfter = Infinity;
+  showReadFailure(true);
+});
 window.addEventListener('online', () => { refreshAfter = 0; heartbeat(); });
 
 let historyYears = [];
@@ -358,7 +423,7 @@ document.addEventListener('click', async event => {
       const {openPlayerAccess} = await import('./player-access.js?v=pinehurst-weekend-1');
       if (await openPlayerAccess(document.querySelector('#signInPanel'))) return;
     } else {
-      const {openPastTrips} = await import('./trip-results.js?v=pinehurst-weekend-1');
+      const {openPastTrips} = await import('./trip-results.js?v=cup-polish-1');
       if (openPastTrips(historyYears,link.dataset.year)) return;
     }
   } catch { /* Use the full page if the optional sheet cannot load. */ }
