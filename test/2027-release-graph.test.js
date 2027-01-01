@@ -9,7 +9,7 @@ const skills='skills-result-1', notifications='email-notices-1';
 const teeTimes='itinerary-tee-times-1';
 const rosterKey='cup-rosters-1', draftKey='draft-handoff-1';
 const toolsAssets = new Set(['src/app.js','src/invitation.js','src/portal.js','src/member-itinerary.js',
-  'src/cup-matchups.js','src/itinerary-tools.js','src/itinerary-calendar.js']);
+  'src/itinerary-tools.js']);
 const polishAssets = new Set(['src/legacy.js','src/trip-results.js','src/past-trips.js']);
 const itineraryAssets = new Set(['src/trip-clock.js']);
 const landingAssets = new Set(['src/player-access.js','src/admin.js','src/supabase.js']);
@@ -42,7 +42,7 @@ test('all released pages reach the 2027 competition rules without an old cached 
   function fresh(path){
     if(covered.has(path)||path.endsWith('.html'))return;covered.add(path);
     const edges=inbound.get(path);assert.ok(edges?.length,`Missing release asset: ${path}`);
-    const key=toolsAssets.has(path) ? 'itinerary-tools-1' : polishAssets.has(path) ? 'cup-polish-1' : itineraryAssets.has(path) ? 'pinehurst-days-1' : landingAssets.has(path) ? 'pinehurst-weekend-1'
+    const key=toolsAssets.has(path) ? 'cup-day-links-1' : polishAssets.has(path) ? 'cup-polish-1' : itineraryAssets.has(path) ? 'pinehurst-days-1' : landingAssets.has(path) ? 'pinehurst-weekend-1'
       : draftAssets.has(path) ? draftKey : rosterAssets.has(path) ? rosterKey : teeTimeAssets.has(path) ? teeTimes
       : notificationAssets.has(path)?notifications:outcomeAssets.has(path)?skills:matchupAssets.has(path)?play:rules;
     for(const edge of edges){assert.equal(edge.version,key,`${edge.path} must load ${path} at its released version`);fresh(edge.path);}
@@ -54,4 +54,11 @@ test('all released pages reach the 2027 competition rules without an old cached 
   assert.ok(portal.includes(`href="cup-team-rosters.css?v=${rosterKey}"`),'Portal loads the aligned roster styles');
   assert.ok(shell.includes(`new URL('../cup-side-card.css?v=${play}', import.meta.url)`),'The selected card loads its own versioned styles');
   for(const file of ['cup-matchups.css','cup-side-card.css'])assert.ok((await readFile(new URL(file,root),'utf8')).length>0);
+});
+
+test('both itinerary entrypoints ship directions and sharing without calendar export code or a personal start reader', async () => {
+  for (const path of ['src/app.js','src/itinerary-tools.js','src/member-itinerary.js','src/portal.js','src/cup-matchups.js','itinerary-tee-times.css']) {
+    const source = await readFile(new URL(path, root), 'utf8');
+    assert.doesNotMatch(source, /itinerary-calendar|calendarStarts|trip-calendar|calendar\.google\.com|text\/calendar|add to calendar/i, path);
+  }
 });

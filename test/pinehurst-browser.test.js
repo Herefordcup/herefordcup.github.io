@@ -690,65 +690,17 @@ test('Directions uses the right arrival point, including separate Matchbox parki
   await expect(guide.getByRole('link',{ name:/Directions/ })).toHaveCount(0);
 });
 
-test('Add to Calendar previews just the selected tee time in Eastern time, then exports one event', async t => {
-  const page = await open(t, { width: 320, height: 568, path: 'index.html?day=2027-03-18#itinerary', init: `
+test('public itinerary offers day sharing and venue directions without calendar actions', async t => {
+  const page = await open(t, { width: 320, init: `
     state.feed.events[0].teeTimes = ['2027-03-18T15:52:00Z','2027-03-18T20:32:00Z'];` });
-  const add = page.getByRole('button', { name: 'Add to Calendar: The Matchbox' });
-  await expect(add).toBeVisible({timeout: 1400});
-  assert.ok((await add.boundingBox()).height >= 44);
-  const downloads = [];
-  page.on('download', f => downloads.push(f.suggestedFilename()));
-  await add.click();
-  const dialog = page.getByRole('dialog', { name: 'Add to Calendar: The Matchbox' });
-  await expect(dialog).toContainText('Thursday, March 18');
-  await expect(dialog).toContainText('1259 Rocky Fork Church Road');
-  await expect(dialog).toContainText(/doesn.t book|does not book/i);
-  const slot = dialog.getByRole('combobox', {name: /choose a tee time/i});
-  await expect(slot.locator('option')).toHaveText(['Select a time', '11:52 AM ET', '4:32 PM ET']);
-  await expect(dialog.getByRole('link')).toHaveCount(0);
-  await slot.selectOption({ label:'4:32 PM ET' });
-  const google = dialog.getByRole('link', { name:'Google Calendar' });
-  await expect(google).toHaveAttribute('rel', /noreferrer/);
-  const url = new URL(await google.getAttribute('href'));
-  assert.equal(url.searchParams.get('dates'), '20270318T203200Z/20270318T203200Z');
-  assert.deepEqual(downloads, []);
-  const ready = page.waitForEvent('download');
-  await dialog.getByRole('link', { name:/\.ics/ }).click();
-  const file = await ready, stream = await file.createReadStream();
-  const parts = [];
-  for await (const part of stream) parts.push(part);
-  const bytes = Buffer.concat(parts).toString();
-  assert.match(file.suggestedFilename(), /matchbox.*\.ics$/i);
-  assert.match(bytes, /DTSTART:20270318T203200Z\r\n/);
-  assert.doesNotMatch(bytes, /T155200Z|DTEND:|booking|@example/i);
-  assert.equal(downloads.length, 1);
-  await page.keyboard.press('Escape');
-  await expect(dialog).toHaveCount(0);
-  await expect(add).toBeFocused();
-  await add.click();
-  await expect(slot).toHaveValue('');
-  await dialog.getByRole('button',{name:'Close'}).click();
-  await expect(add).toBeFocused();
-});
-
-test('a tee window never implies a personal start, even on a short phone without showModal', async t => {
-  const p = await open(t, {width: 320, height: 315});
-  await p.evaluate(() => { HTMLDialogElement.prototype.showModal = undefined; });
-  const add = p.getByRole('button', {name: 'Add to Calendar: Pinehurst No. 2'});
-  await add.click();
-  const dialog = p.getByRole('dialog');
-  await expect(dialog).toContainText(/group tee window, not your assigned tee time/i,{timeout:1200});
-  await expect(dialog).toContainText('10:12–10:48 AM ET');
-  const url = new URL(await dialog.getByRole('link',{ name:'Google Calendar' }).getAttribute('href'));
-  assert.match(url.searchParams.get('text'), /tee window/);
-  assert.equal(url.searchParams.get('dates'),'20270320T141200Z/20270320T144800Z');
-  assert.equal(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().bottom <= innerHeight),true);
-  for (const link of await dialog.getByRole('link').all()) {
-    await link.scrollIntoViewIfNeeded();
-    await expect(link).toBeInViewport({ratio:0.98});
-    assert.ok((await link.boundingBox()).height >= 44);
+  const schedule = page.locator('#itinerary');
+  for (const day of ['Thursday', 'Friday', 'Saturday', 'Sunday']) {
+    await schedule.getByRole('tab', { name: new RegExp(day.slice(0, 3)) }).click();
+    await expect(schedule.getByRole('button', { name: `Share ${day}’s public itinerary` })).toBeVisible();
+    await expect(schedule.getByRole('link', { name: /Directions/ }).first()).toBeVisible();
+    await expect(schedule.locator('.itinerary-card button, [download], [href*="calendar.google.com"], dialog')).toHaveCount(0, { timeout: 1200 });
+    if (day === 'Thursday') await expect(schedule.locator('.tee-list time')).toHaveText(['11:52 AM', '4:32 PM']);
+    if (day === 'Saturday') await expect(schedule.locator('.itinerary-card').filter({hasText:'Long drive competition'}).locator('a, button')).toHaveCount(0);
   }
-  await p.keyboard.press('Escape');
-  await expect(dialog).toHaveCount(0);
-  await expect(add).toBeFocused();
+  assert.equal(await page.evaluate(() => performance.getEntriesByType('resource').some(r => r.name.includes('itinerary-calendar.js'))), false);
 });

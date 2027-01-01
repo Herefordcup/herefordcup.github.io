@@ -3,8 +3,8 @@ import { formatHomeDate, formatHomeDateRange, formatItineraryTime, formatPublicP
 import { teeTimeColumn, firstItineraryStart } from './itinerary-tee-times.js?v=itinerary-tee-times-1';
 import { loadLegacyArchive, loadPublicTournamentPreview } from './supabase.js?v=pinehurst-weekend-1';
 import { renderLegacyWinners } from './legacy.js?v=cup-polish-1';
-import { firstCompetition, renderInvitation, tick } from './invitation.js?v=itinerary-tools-1';
-import { addEventTools, dayTools } from './itinerary-tools.js?v=itinerary-tools-1';
+import { firstCompetition, renderInvitation, tick } from './invitation.js?v=cup-day-links-1';
+import { addDirections, dayTools } from './itinerary-tools.js?v=cup-day-links-1';
 import { itineraryDayLabel } from './trip-clock.js?v=pinehurst-days-1';
 
 const previewStatus = document.querySelector('#previewStatus');
@@ -118,7 +118,7 @@ function itineraryCard(event, upcoming) {
   svg.append(use);
   icon.append(svg);
   card.append(column, details, icon);
-  addEventTools(card, event, feed.tournament);
+  addDirections(card, event.title, feed.tournament);
   return card;
 }
 

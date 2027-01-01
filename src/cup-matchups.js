@@ -157,28 +157,6 @@ export function installCupMatchups(view, { context, getClient, getSession, nativ
     } catch { if (current()) { body.hidden = true; workspace.hidden = true; say('This matchup could not be verified. Go back to your matchups and try again.'); } }
   }
   function suspend() { ++epoch; }
-  // On demand only. Use the same physical cards as Play, including the published
-  // sheet for pairs. Never substitute the time a golfer started entering scores.
-  async function calendarStarts(courseId, start, end) {
-    const scope = context(), ticket = epoch;
-    const check = async () => {
-      const auth = await getSession();
-      if (!sameScope(scope) || auth?.user?.id !== scope.userId || ticket !== epoch) throw new Error('Playing account changed');
-    };
-    await check();
-    const client = await getClient();
-    const [source, roster] = await Promise.all([
-      readWeekendCards(client, scope.edition, scope.userId, true, { forPlay: true }),
-      readCompetitionPlayers(client, scope.edition),
-    ]);
-    await check();
-    const people = new Map(roster.map(p => [p.id, p]));
-    if (!people.has(scope.userId)) throw new Error('Playing membership changed');
-    const times = descriptions(source, { ...scope, people })
-      .filter(card => card.courseId === courseId && card.time >= Date.parse(start) && card.time <= Date.parse(end))
-      .map(card => new Date(card.time).toISOString());
-    return [...new Set(times)];
-  }
   async function visit(target = null, focusId = null) {
     if (busy()) { say('Let your scorecard finish saving before switching matchups.'); return; }
     const ticket = ++epoch, scope = context();
@@ -218,6 +196,6 @@ export function installCupMatchups(view, { context, getClient, getSession, nativ
   window.addEventListener('focus', recheck);
   window.addEventListener('pageshow', recheck);
   document.addEventListener('visibilitychange', recheck);
-  return { visit, suspend, calendarStarts, isBusy:busy, hasDraft:dirty, isOpenNative,
+  return { visit, suspend, isBusy:busy, hasDraft:dirty, isOpenNative,
     async verifyNative(id) { return isOpenNative(id) && await verifyActor(initial) && isOpenNative(id); } };
 }

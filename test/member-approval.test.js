@@ -94,7 +94,7 @@ test('administrator portal exposes pending, active, and permanent membership del
   assert.match(adminHtml, /admin\.js\?v=pinehurst-weekend-1/);
   assert.match(adminScript, /supabase\.js\?v=pinehurst-weekend-1/);
   assert.match(adminScript, /match-results\.js\?v=cup-rules-2027-1/);
-  assert.match(portalHtml, /portal\.js\?v=itinerary-tools-1/);
+  assert.match(portalHtml, /portal\.js\?v=cup-day-links-1/);
   assert.match(portalScript, /supabase\.js\?v=pinehurst-weekend-1/);
   assert.match(portalScript, /member\.js\?v=member-role-1/);
   assert.match(supabaseScript, /export async function setTournamentMembershipStatus/);
