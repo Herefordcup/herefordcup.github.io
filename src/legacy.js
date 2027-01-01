@@ -215,11 +215,44 @@ export function renderLegacyWinners({ container, record, editions, emptyMessage 
   }
 }
 
-export function renderLegacyArchive({ timeline, details, gallery, editions, photoUrl, year, emptyMessage = 'No published Legacy editions yet.' }) {
+export function renderLegacyPhotos(gallery, selected, photoUrl) {
+  gallery.replaceChildren();
+  if (!selected || selected.published === false) return;
+  if (!selected.legacy_photos?.length) {
+    gallery.append(node('p', 'legacy-photo-empty', 'No photos published for this trip.'));
+    return;
+  }
+  for (const photo of [...(selected.legacy_photos ?? [])].sort((a, b) => a.sort_order - b.sort_order)) {
+    const figure = node('figure', 'legacy-photo');
+    const openButton = node('button', 'legacy-photo-open');
+    openButton.type = 'button';
+    openButton.setAttribute('aria-label', `View ${photo.caption || `${selected.venue} ${selected.edition_year}`} full size`);
+    const image = node('img');
+    openButton.disabled = true;
+    const unavailable = () => {
+      if (gallery.contains(figure)) figure.replaceChildren(node('p', 'legacy-pending', 'Photo temporarily unavailable.'));
+    };
+    image.addEventListener('error', unavailable, { once: true });
+    // A slow response from the last tab must not paint over a new edition.
+    Promise.resolve().then(() => photoUrl(photo)).then(url => {
+      if (!gallery.contains(figure)) return;
+      if (!url) return unavailable();
+      image.src = url;
+      openButton.disabled = false;
+    }).catch(unavailable);
+    image.alt = photo.caption || `${selected.venue} ${selected.edition_year}`;
+    image.loading = 'lazy';
+    openButton.append(image);
+    figure.append(openButton);
+    if (photo.caption) figure.append(node('figcaption', '', photo.caption));
+    gallery.append(figure);
+  }
+}
+
+export function renderLegacyArchive({ timeline, panel, details, editions, onSelect, year, emptyMessage = 'No published Legacy editions yet.' }) {
   const archive = normalizedEditions(editions).filter(e => e.published !== false);
   timeline.replaceChildren();
   details.replaceChildren();
-  gallery.replaceChildren();
   if (!archive.length) {
     details.append(node('p', 'legacy-pending', emptyMessage));
     return;
@@ -228,13 +261,12 @@ export function renderLegacyArchive({ timeline, details, gallery, editions, phot
 
   function renderSelected() {
     details.replaceChildren();
-    gallery.replaceChildren();
     timeline.querySelectorAll('button').forEach(button => {
       const active = Number(button.dataset.year) === selected.edition_year;
       button.classList.toggle('is-active', active);
       button.setAttribute('aria-selected', String(active));
       button.tabIndex = active ? 0 : -1;
-      if (active) details.setAttribute('aria-labelledby', button.id);
+      if (active) panel.setAttribute('aria-labelledby', button.id);
     });
 
     const heading = node('div', 'legacy-edition-heading');
@@ -295,31 +327,7 @@ export function renderLegacyArchive({ timeline, details, gallery, editions, phot
       details.append(disclosure);
     }
 
-    for (const photo of [...(selected.legacy_photos ?? [])].sort((a, b) => a.sort_order - b.sort_order)) {
-      const figure = node('figure', 'legacy-photo');
-      const openButton = node('button', 'legacy-photo-open');
-      openButton.type = 'button';
-      openButton.setAttribute('aria-label', `View ${photo.caption || `${selected.venue} ${selected.edition_year}`} full size`);
-      const image = node('img');
-      openButton.disabled = true;
-      const unavailable = () => {
-        if (gallery.contains(figure)) figure.replaceChildren(node('p', 'legacy-pending', 'Photo temporarily unavailable.'));
-      };
-      image.addEventListener('error', unavailable, { once: true });
-      // A slow response from the last tab must not paint over a new edition.
-      Promise.resolve().then(() => photoUrl(photo)).then(url => {
-        if (!gallery.contains(figure)) return;
-        if (!url) return unavailable();
-        image.src = url;
-        openButton.disabled = false;
-      }).catch(unavailable);
-      image.alt = photo.caption || `${selected.venue} ${selected.edition_year}`;
-      image.loading = 'lazy';
-      openButton.append(image);
-      figure.append(openButton);
-      if (photo.caption) figure.append(node('figcaption', '', photo.caption));
-      gallery.append(figure);
-    }
+    onSelect(selected);
   }
 
   const buttons = [];
@@ -329,7 +337,7 @@ export function renderLegacyArchive({ timeline, details, gallery, editions, phot
     button.id = `legacy-tab-${edition.edition_year}`;
     button.dataset.year = String(edition.edition_year);
     button.setAttribute('role', 'tab');
-    button.setAttribute('aria-controls', details.id);
+    button.setAttribute('aria-controls', panel.id);
     button.append(node('small', '', edition.venue));
     button.addEventListener('click', () => {
       selected = edition;
@@ -350,7 +358,5 @@ export function renderLegacyArchive({ timeline, details, gallery, editions, phot
     buttons.push(button);
     timeline.append(button);
   }
-  details.setAttribute('role', 'tabpanel');
-  details.tabIndex = 0;
   renderSelected();
 }

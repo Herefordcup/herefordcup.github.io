@@ -48,9 +48,9 @@ test('uploaded Past Trips photos open in an accessible full-view dialog', () => 
   assert.match(legacyScript, /View .* full size/);
   assert.match(pastTripsScript, /showModal\(\)/);
   assert.match(pastTripsScript, /legacyPhotoDialog\.close\(\)/);
-  assert.match(pastTripsHtml, /href="past-trips\.css\?v=legacy-scorecards-4"/);
-  assert.match(pastTripsHtml, /src="src\/past-trips\.js\?v=pinehurst-weekend-1"/);
-  assert.match(pastTripsScript, /from '\.\/legacy\.js\?v=pinehurst-weekend-1'/);
+  assert.match(pastTripsHtml, /href="past-trips\.css\?v=cup-polish-1"/);
+  assert.match(pastTripsHtml, /src="src\/past-trips\.js\?v=cup-polish-1"/);
+  assert.match(pastTripsScript, /from '\.\/legacy\.js\?v=cup-polish-1'/);
 });
 
 test('legacy schema is publicly readable, admin-write-only, and seeds the known trips without fabricated winners', async () => {
@@ -299,13 +299,13 @@ test('public Past Trips shows skills places and awards without calling runners-u
 });
 
 test('Past Trips cache-busts every changed scorecard dependency', async () => {
-  assert.match(pastTripsHtml, /href="past-trips\.css\?v=legacy-scorecards-4"/);
-  assert.match(pastTripsHtml, /src="src\/past-trips\.js\?v=pinehurst-weekend-1"/);
+  assert.match(pastTripsHtml, /href="past-trips\.css\?v=cup-polish-1"/);
+  assert.match(pastTripsHtml, /src="src\/past-trips\.js\?v=cup-polish-1"/);
   assert.match(pastTripsScript, /from '\.\/supabase\.js\?v=pinehurst-weekend-1'/);
-  assert.match(pastTripsScript, /from '\.\/legacy\.js\?v=pinehurst-weekend-1'/);
-  assert.match(indexHtml, /src="src\/app\.js\?v=pinehurst-days-1"/);
+  assert.match(pastTripsScript, /from '\.\/legacy\.js\?v=cup-polish-1'/);
+  assert.match(indexHtml, /src="src\/app\.js\?v=cup-polish-1"/);
   assert.match(appScript, /from '\.\/supabase\.js\?v=pinehurst-weekend-1'/);
-  assert.match(appScript, /from '\.\/legacy\.js\?v=pinehurst-weekend-1'/);
+  assert.match(appScript, /from '\.\/legacy\.js\?v=cup-polish-1'/);
   assert.match(portalHtml, /src="src\/portal\.js\?v=pinehurst-days-1"/);
   const portalScript = await readFile(new URL('src/portal.js', root), 'utf8');
   assert.match(portalScript, /from '\.\/supabase\.js\?v=pinehurst-weekend-1'/);

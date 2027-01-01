@@ -8,7 +8,7 @@
   <title>Past Trips · Hereford Cup</title>
   <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="styles.css?v=home-standings-1">
-  <link rel="stylesheet" href="past-trips.css?v=legacy-scorecards-4">
+  <link rel="stylesheet" href="past-trips.css?v=cup-polish-1">
 </head>
 <body class="past-trips-page">
   <div class="top-rule"></div>
@@ -21,15 +21,21 @@
     <section class="legacy past-trips-archive" aria-labelledby="past-trips-title">
       <div class="legacy-copy">
         <div><p class="eyebrow">ESTABLISHED 2023</p><h1 id="past-trips-title">Every trip becomes part of the story.</h1></div>
-        <p>Select a year to revisit its destination, champion, results, stories, and photos.</p>
+        <p>Choose a year to see the results or browse the photos.</p>
       </div>
       <div class="legacy-timeline" id="legacyTimeline" role="tablist" aria-label="Hereford Cup editions"></div>
-      <article class="legacy-details" id="legacyDetails" aria-live="polite"></article>
-      <section class="past-trips-moments" aria-labelledby="moments-title">
-        <p class="eyebrow">MOMENTS CAPTURED</p>
-        <h2 id="moments-title">The shots, celebrations, and stories we kept.</h2>
-        <div class="legacy-gallery" id="legacyGallery" aria-label="Past trip photos"></div>
-      </section>
+      <div id="legacyEdition" role="tabpanel" tabindex="0">
+        <div class="legacy-views" id="legacyViews" role="tablist" aria-label="Trip content" hidden>
+          <button type="button" role="tab" id="legacyResultsTab" aria-controls="legacyDetails" aria-selected="true">Results</button>
+          <button type="button" role="tab" id="legacyPhotosTab" aria-controls="legacyPhotos" aria-selected="false" tabindex="-1">Photos</button>
+        </div>
+        <article class="legacy-details" id="legacyDetails" role="tabpanel" aria-labelledby="legacyResultsTab" tabindex="0" aria-live="polite"></article>
+        <section class="past-trips-moments" id="legacyPhotos" role="tabpanel" aria-labelledby="legacyPhotosTab" tabindex="0" hidden>
+          <p class="eyebrow">MOMENTS CAPTURED</p>
+          <h2 id="moments-title">The shots, celebrations, and stories we kept.</h2>
+          <div class="legacy-gallery" id="legacyGallery" aria-label="Past trip photos"></div>
+        </section>
+      </div>
     </section>
   </main>
 
@@ -42,6 +48,6 @@
   </dialog>
 
   <footer><span>HEREFORD CUP</span><p>Annual Ryder Cup-style golf tradition</p><span>EST. 2023</span></footer>
-  <script type="module" src="src/past-trips.js?v=pinehurst-weekend-1"></script>
+  <script type="module" src="src/past-trips.js?v=cup-polish-1"></script>
 </body>
 </html>

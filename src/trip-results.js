@@ -6,7 +6,7 @@ import {
   legacyOutcome,
   winningSide,
   pointPair,
-} from './legacy.js?v=pinehurst-weekend-1';
+} from './legacy.js?v=cup-polish-1';
 import { formatPublicPoints } from './home.js?v=itinerary-1';
 
 const panel = document.querySelector('#panel');

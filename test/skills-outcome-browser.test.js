@@ -99,6 +99,41 @@ test('a phone organizer can save just the selected winner and editable zero poin
   await expect(form(p)).toHaveCount(0);
 });
 
+test('hosted result check requires a completed render of the exact confirmed contest, never the pending editor', async t => {
+  const { organizerOutcomeLocked } = await import('../e2e/helpers/rules2027-journey.mjs');
+  const gate = Promise.withResolvers(), sheet = snapshot();
+  const { page, calls } = await visit(t, { sheet, async transport(name) {
+    if (name === record) {
+      sheet.contests = [result([place(1, bea, 1)])];
+      return ok({ event_id: eventId, revision: 2 });
+    }
+    if (name === read && sheet.contests.length) await gate.promise;
+  } });
+  const expected = { edition: trip.id, kind: 'long_drive', id: eventId, revision: 2 };
+  const check = changes => organizerOutcomeLocked(page.locator('main'), { ...expected, ...changes });
+  await field(page, 'place_1').selectOption(bea.id);
+  await save(page).click();
+  try {
+    await expect.poll(() => calls.map(c => c.name)).toEqual([read, record, read]);
+    assert.equal(await check(), false, 'a receipt alone is not a locked result');
+  } finally { gate.resolve(); }
+  await expect(status(page)).toHaveText('Result saved.');
+  assert.equal(await check(), true, 'the real form was replaced by a confirmed result and Reopen');
+  for (const mismatch of [{revision: 1}, {id: uuid(40)}, {kind: 'cradle'}, {edition: uuid(41)}]) {
+    assert.equal(await check(mismatch), false, 'another revision, event, contest or edition is not this receipt');
+  }
+  const correction = page.locator('form[data-skills=reopen]');
+  await correction.evaluate(form => form.after(form.cloneNode(true)));
+  assert.equal(await check(), false, 'two correction forms are ambiguous');
+  await correction.last().evaluate(form => { form.dataset.skills = 'outcome'; });
+  assert.equal(await check(), false, 'the editor cannot coexist with Reopen');
+  await form(page).evaluate(editor => editor.remove());
+  assert.equal(await check(), true);
+  await correction.evaluate(form => form.remove());
+  assert.equal(await check(), false, 'a missing Save button alone is not confirmation');
+  assert.equal(calls.filter(c => c.name === record).length, 1);
+});
+
 const extras = p => form(p).locator('details').filter({ has:p.locator('[name=place_2]') });
 const dispatchSave = p => form(p).evaluate(f => f.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})));
 

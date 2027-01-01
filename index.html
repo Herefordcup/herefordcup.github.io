@@ -7,7 +7,7 @@
   <meta name="description" content="The official home of the Hereford Cup — an annual Ryder Cup-style golf tradition.">
   <title>Hereford Cup</title>
   <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="cup-home.css?v=pinehurst-weekend-1">
+  <link rel="stylesheet" href="cup-home.css?v=cup-polish-1">
   <link rel="stylesheet" href="itinerary-tee-times.css?v=itinerary-tee-times-1">
   <link rel="stylesheet" href="player-access.css?v=pinehurst-weekend-1">
 </head>
@@ -40,7 +40,10 @@
 </header>
 <main>
 <section id="hero" class="hero" aria-label="Hereford Cup">
-  <img id="heroScene" class="scene" width="2100" height="1064" alt="Illustrated Carolina pines, sand bunkers and a cardinal Hereford flag on the green at sunrise" fetchpriority="high" src="assets/pinehurst/sandhills.webp" srcset="assets/pinehurst/sandhills-small.webp 960w, assets/pinehurst/sandhills.webp 2100w" sizes="(max-width: 687px) 100vw, 71vw">
+  <picture>
+    <source media="(max-width: 480px)" sizes="100vw" srcset="assets/pinehurst/sandhills-small.webp 960w, assets/pinehurst/sandhills-1200.webp 1200w">
+    <img id="heroScene" class="scene" width="2100" height="1064" alt="Illustrated Carolina pines, sand bunkers and a cardinal Hereford flag on the green at sunrise" fetchpriority="high" src="assets/pinehurst/sandhills.webp" srcset="assets/pinehurst/sandhills-small.webp 960w, assets/pinehurst/sandhills-1200.webp 1200w, assets/pinehurst/sandhills.webp 2100w" sizes="(max-width: 687px) 100vw, 71vw">
+  </picture>
   <div class="wrap herowrap">
    <div id="intro">
      <p class="eyebrow overline" id="editionLabel">Annual match play</p>
@@ -48,10 +51,11 @@
      <div class="meta" hidden><span><svg class="ic" aria-hidden="true"><use href="#calendar"/></svg><span id="tripRange"></span></span><span><svg class="ic" aria-hidden="true"><use href="#pin"/></svg><span id="tripRegion"></span></span></div>
      <div class="actions">
       <a class="primary" href="#itinerary" aria-label="View trip itinerary">View itinerary <svg class="ic down" aria-hidden="true"><use href="#arrow"/></svg></a>
-      <div class="countdown" hidden role="timer" aria-label="Time until the first tee">
+      <div class="countdown" hidden role="timer" aria-label="Time until the first tee" aria-describedby="teeCaption">
        <span><b id="cd0">00</b>Days</span><span><b id="cd1">00</b>Hrs</span><span><b id="cd2">00</b>Min</span><span><b id="cd3">00</b>Sec</span>
       </div>
      </div>
+     <p id="teeCaption" hidden><strong></strong> <span></span></p>
    </div>
    <div id="nextTee" hidden>
     <p class="eyebrow overline"></p>
@@ -65,13 +69,20 @@
 <section id="standings" aria-labelledby="scoretitle">
   <svg class="contours" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="none" viewBox="0 0 1600 140" aria-hidden="true"></svg>
   <div class="wrap scoreboard">
-    <div class="scoreLabel"><h2 id="scoretitle">Cup standings</h2><span id="previewStatus" role="status">Loading official tournament preview…</span></div>
+    <div class="scoreLabel">
+      <h2 id="scoretitle">Cup standings</h2>
+      <span id="previewStatus" role="status">Loading official tournament preview…</span>
+      <time id="scoreAge" hidden></time>
+    </div>
     <div class="matchup" aria-live="polite" aria-atomic="true">
       <div class="team team-cardinal tblue"><span class="badge team-code" aria-hidden="true">B</span><div class="teamname"><small>Team </small><h3>Blue</h3></div><strong id="cardinalTotal">—</strong></div>
       <svg class="trophy" aria-hidden="true"><use href="#cup"/></svg>
       <div class="team team-silver twhite"><span class="badge team-code" aria-hidden="true">W</span><div class="teamname"><small>Team </small><h3>White</h3></div><strong id="silverTotal">—</strong></div>
     </div>
-    <button id="scoreToggle" aria-controls="scoreDetail" aria-expanded="false">Details <svg class="ic down" aria-hidden="true"><use href="#next"/></svg></button>
+    <div class="scoreControls">
+      <button type="button" id="scoreRetry" aria-describedby="previewStatus" hidden>Retry</button>
+      <button id="scoreToggle" aria-controls="scoreDetail" aria-expanded="false">Details <svg class="ic down" aria-hidden="true"><use href="#next"/></svg></button>
+    </div>
   </div>
   <div class="wrap" id="scoreDetail" hidden><b id="scoreSummary"></b><span id="tournamentMeta"></span></div>
 </section>
@@ -106,6 +117,6 @@
  </div>
 </dialog>
 <dialog id="signInPanel" aria-labelledby="authTitle"></dialog>
-<script type="module" src="src/app.js?v=pinehurst-days-1"></script>
+<script type="module" src="src/app.js?v=cup-polish-1"></script>
 </body>
 </html>

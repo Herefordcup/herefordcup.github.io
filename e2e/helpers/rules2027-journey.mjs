@@ -191,6 +191,23 @@ async function interruptedLinkedSave(page,edition,kind,post) {
   } finally {hold=false;page.off('request',watch);page.off('response',ack);await page.unroute(read,fault);await original.dispose();}
 }
 
+// The successful read replaces the entire Save form. Separate visibility and
+// disabled checks can wait on a button that no longer exists between the two.
+export function organizerOutcomeLocked(box, expected) {
+  return box.evaluateAll((hosts, {edition, kind, id, revision}) => {
+    if (hosts.length !== 1) return false;
+    const host = hosts[0], sheet = host.querySelector('[data-skills-event]');
+    const title = sheet?.querySelector('[data-skills=official] h3');
+    const reopen = host.querySelectorAll('form[data-skills=reopen]');
+    return Boolean(title?.checkVisibility()) && title.textContent === 'Confirmed result'
+      && !sheet.closest('[inert], [aria-busy=true]') && !host.querySelector('form[data-skills=outcome]')
+      && reopen.length === 1 && sheet.contains(reopen[0])
+      && host.querySelector('[name=contest_kind]')?.value === kind
+      && sheet.dataset.skillsEdition === edition && sheet.dataset.skillsKind === kind
+      && sheet.dataset.skillsEvent === id && sheet.dataset.skillsRevision === String(revision);
+  }, expected);
+}
+
 async function saveOutcome(page,reader,edition,kind,places,before,previous=null) {
   const box=skillsBox(page), choose=box.locator('select[name=contest_kind]');
   await choose.selectOption(kind);
@@ -207,8 +224,7 @@ async function saveOutcome(page,reader,edition,kind,places,before,previous=null)
   const {event_id:id,revision}=await reply.json();
   fact(typeof id==='string' && id.length>0 && Number.isSafeInteger(revision) && revision>0 &&
     (!previous || (id===previous.id && revision===previous.revision+1)), 'the result receipt identifies the saved event and revision');
-  const save=button(form,'Save result');
-  await wait('a confirmed result cannot be overwritten without reopening',async()=>(!await save.isVisible() || await save.isDisabled()) && await box.locator('form[data-skills=reopen]').count()===1);
+  await wait('a confirmed result cannot be overwritten without reopening',()=>organizerOutcomeLocked(box,{edition,kind,id,revision}));
   return {id,revision,kind,state:'confirmed',places};
 }
 
