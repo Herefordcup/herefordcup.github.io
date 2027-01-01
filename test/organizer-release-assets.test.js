@@ -8,13 +8,14 @@ const text = path => readFile(new URL(path, root), 'utf8');
 test('each entrypoint is versioned while unchanged scoring imports retain their release key', async () => {
   const key = 'compact-scorecard-1';
   const entryKey = 'cup-play-1';
-  const pageKey = 'pinehurst-weekend-1';
+  const dataKey = 'pinehurst-weekend-1';
   const draftKey = 'draft-handoff-1';
   for (const [page, entry] of [['index', 'app'], ['portal', 'portal'], ['admin', 'admin'], ['past-trips', 'past-trips']]) {
     const [html, js] = await Promise.all([text(`${page}.html`), text(`src/${entry}.js`)]);
     const featurePage = ['portal','admin'].includes(page);
 
     const usesTeeTimes = page === 'index' || page === 'portal';
+    const pageKey = usesTeeTimes ? 'pinehurst-days-1' : dataKey;
     const teeTimeKey = 'itinerary-tee-times-1';
     assert.ok(html.includes(`src="src/${entry}.js?v=${pageKey}"`), `${page} loads this release's entrypoint`);
     if (usesTeeTimes) assert.ok(html.includes(`href="itinerary-tee-times.css?v=${teeTimeKey}"`), 'both itinerary pages load the compact time styles');
@@ -23,7 +24,7 @@ test('each entrypoint is versioned while unchanged scoring imports retain their 
       assert.ok(js.includes(`from './competition-hub.js?v=${draftKey}'`));
       assert.ok(html.includes('href="competition-tools.css?v=competition-2027-1"'), 'shared scoring styles are unchanged');
     }
-    assert.ok(js.includes(`from './supabase.js?v=${pageKey}'`), `${entry} loads the matching data client`);
+    assert.ok(js.includes(`from './supabase.js?v=${dataKey}'`), `${entry} loads the matching data client`);
   }
   const admin = await text('src/admin.js');
   assert.ok(admin.includes("from './admin-helpers.js?v=competition-2027-1'"));

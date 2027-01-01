@@ -106,10 +106,18 @@ async function open(
   return page;
 }
 
+test('Friday keeps Day 1 beside Today even when Tokyo is already on Saturday', async (t) => {
+  const p = await open(t, { width: 320, now: '2027-03-20T01:00:00Z' });
+  const current = p.locator('#sessionTabs [aria-selected=true]');
+  await expect(current).toHaveAccessibleName('DAY 1 · TODAY Fri, Mar 19');
+  await expect(p.locator('#date-2027-03-18')).toHaveAccessibleName('OPTIONAL Thu, Mar 18');
+  assert.ok(await current.evaluate((tab) => tab.scrollWidth <= tab.clientWidth + 1));
+});
+
 test('Saturday is automatic; tee windows and score refresh preserve the reader’s chosen day', async (t) => {
   const p = await open(t);
   await expect(p.locator('#previewStatus')).toHaveAttribute('data-state', 'ready');
-  await expect(p.locator('#sessionTabs [aria-selected=true]')).toContainText('Sat, Mar 20');
+  await expect(p.locator('#sessionTabs [aria-selected=true]')).toHaveAccessibleName('DAY 2 · TODAY Sat, Mar 20');
   await expect(p.locator('#nextTee')).toContainText('Pinehurst No. 2');
   await expect(p.locator('#nextWindow')).toContainText('10:12–10:48 AM');
   await expect(p.locator('.row[data-upcoming=true]')).toContainText('Pinehurst No. 2');

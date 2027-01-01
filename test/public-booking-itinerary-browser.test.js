@@ -55,22 +55,23 @@ test('a signed-out golfer can find and open the trip itinerary from the phone ho
   await expect(page.getByRole('navigation').getByRole('link', { name: 'Itinerary', exact: true })).toHaveAttribute('href', '#itinerary');
 });
 
-test('Thursday shows DAY 1 · OPTIONAL on the day line, above the date, without changing activities or other days', async t => {
+test('Pinehurst Thursday is OPTIONAL and Friday starts DAY 1 without changing any activities', async t => {
   const page = await openPage(t, { width: 320 });
   const guide = page.locator('#itinerary');
   const optional = guide.getByRole('tab', { name: /optional/i });
   await expect(optional).toHaveCount(1, { timeout: 1000 });
-  await expect(optional.locator('span')).toHaveText('DAY 1 · OPTIONAL', { timeout: 1000 });
-  const expectedLines = ['DAY 1 · OPTIONAL\nThu, Mar 18', 'DAY 2\nFri, Mar 19', 'DAY 3\nSat, Mar 20', 'DAY 4\nSun, Mar 21'];
+  await expect(optional.locator('span')).toHaveText('OPTIONAL', { timeout: 1000 });
+  const expectedLines = ['OPTIONAL\nThu, Mar 18', 'DAY 1\nFri, Mar 19', 'DAY 2\nSat, Mar 20', 'DAY 3\nSun, Mar 21'];
   for (const width of [320, 1280]) {
     await page.setViewportSize({ width, height: 900 });
     assert.deepEqual(await guide.getByRole('tab').allInnerTexts(), expectedLines);
-    await expect(optional).toHaveAccessibleName('DAY 1 · OPTIONAL Thu, Mar 18');
+    await expect(optional).toHaveAccessibleName('OPTIONAL Thu, Mar 18');
+    await expect(guide.getByRole('tab').nth(1)).toHaveAccessibleName('DAY 1 Fri, Mar 19');
     assert.equal(await optional.evaluate(tab => {
       const label = tab.querySelector('span');
       const range = document.createRange(); range.selectNodeContents(label);
       return range.getClientRects().length === 1 && tab.scrollWidth <= tab.clientWidth + 1;
-    }), true, `Day 1 and Optional should fit on one line at ${width}px`);
+    }), true, `Optional should fit on one line at ${width}px`);
   }
   const card = name => guide.getByRole('article').filter({ has: page.getByText(name, { exact: true }) });
   await expect(card('Tobacco Road')).toContainText('Time TBD');
@@ -89,6 +90,11 @@ test('Thursday shows DAY 1 · OPTIONAL on the day line, above the date, without 
   await optional.click();
   await expect(optional).toHaveAttribute('aria-selected', 'true');
   await expect(card('Thursday dinner')).toBeVisible();
+});
+
+test('a partial Pinehurst schedule keeps the Cup day numbers attached to their dates', async t => {
+  const page = await openPage(t, { feed: { tournament, events: events.slice(-2), matches: [] } });
+  assert.deepEqual(await page.getByRole('tab').allInnerTexts(), ['DAY 2\nSat, Mar 20', 'DAY 3\nSun, Mar 21']);
 });
 
 test('public tee-time cards show only the five distinct Eastern starts in compact columns', async t => {
@@ -146,6 +152,9 @@ test('other editions, empty schedules and failed reads never invent an optional 
     const page = await openPage(t, { feed });
     await expect(page.locator('#previewStatus')).toHaveAttribute('data-state', expected);
     await expect(page.getByRole('tab', { name: /optional/i })).toHaveCount(0);
+    if (feed?.events?.length) {
+      assert.deepEqual(await page.locator('#sessionTabs .day-label').allTextContents(), ['DAY 1', 'DAY 2', 'DAY 3', 'DAY 4']);
+    }
     await expect(page.locator('#itinerary')).not.toContainText(/\brequired\b/i);
   }
 });

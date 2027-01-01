@@ -3,7 +3,8 @@ import { formatHomeDate, formatHomeDateRange, formatItineraryTime, formatPublicP
 import { teeTimeColumn, firstItineraryStart } from './itinerary-tee-times.js?v=itinerary-tee-times-1';
 import { loadLegacyArchive, loadPublicTournamentPreview } from './supabase.js?v=pinehurst-weekend-1';
 import { renderLegacyWinners } from './legacy.js?v=pinehurst-weekend-1';
-import { pinehurst, renderInvitation, tick } from './invitation.js?v=pinehurst-weekend-1';
+import { renderInvitation, tick } from './invitation.js?v=pinehurst-days-1';
+import { itineraryDayLabel } from './trip-clock.js?v=pinehurst-days-1';
 
 const previewStatus = document.querySelector('#previewStatus');
 const tournamentMeta = document.querySelector('#tournamentMeta');
@@ -161,9 +162,8 @@ function renderTabs(tournament) {
     tab.id = `date-${date}`;
     tab.dataset.date = date;
     tab.setAttribute('aria-controls', 'matchList');
-    const optional = pinehurst(tournament) && date === '2027-03-18';
     const today = clockState.inTrip && date === clockState.today;
-    const label = optional ? `DAY ${index + 1} · OPTIONAL` : today ? 'TODAY' : `DAY ${index + 1}`;
+    const label = itineraryDayLabel(tournament, date, index, today);
     tab.append(element('span', 'day-label', label), document.createTextNode(formatHomeDate(date, {weekday:'short'})));
     tab.addEventListener('click', () => chooseDay(date));
     return tab;

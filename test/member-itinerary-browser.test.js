@@ -21,13 +21,13 @@ after(async () => { await browser?.close(); });
 
 // Exercise the real portal HTML, scripts, CSS and membership gate. Only the
 // transport is a fixture. No production session, data or external network.
-async function openHome(t, { width = 390, rows = events, membership = 'active', competitionProbe = false, archiveOnlyAdmin = false, now = '2027-03-15T10:00:00Z' } = {}) {
+async function openHome(t, { width = 390, rows = events, membership = 'active', competitionProbe = false, archiveOnlyAdmin = false, now = '2027-03-15T10:00:00Z', edition = tournament } = {}) {
   const page = await browser.newPage({ viewport: { width, height: 844 }, timezoneId: 'Asia/Tokyo', serviceWorkers: 'block' });
   await page.clock.setFixedTime(new Date(now));
   t.after(() => page.close());
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
-  const data = { tournament, memberships: [{ tournaments: tournament, status: membership, role: 'player', team: 'silver' }],
+  const data = { tournament: edition, memberships: [{ tournaments: edition, status: membership, role: 'player', team: 'silver' }],
     profile: { id: 'player', role: 'player', display_name: 'Fixture Player' }, events: rows,
     assignments: [], matches: [], segments: [], rules: [], commentaries: [], statistics: [], courses: [], players: [], rounds: [], scrambleSquads: [], holeOutcomes: [] };
   if(archiveOnlyAdmin) {
@@ -74,6 +74,22 @@ test('Home shows only the current edition’s team; an organizer with a 2099-onl
   const active=await openHome(t);
   await expect(active.locator('#homeTeam')).toHaveText('White');
   await expect(active.locator('#adminLink')).toBeHidden();
+});
+
+test('Pinehurst players see Optional Thursday and Day 1 Friday, including on Friday in Eastern time', async t => {
+  const edition = { ...tournament, name: 'Hereford Cup 2027' };
+  const page = await openHome(t, { edition, width: 320, now: '2027-03-20T01:00:00Z' });
+  const tabs = page.getByRole('tablist', { name: 'Itinerary days' }).getByRole('tab');
+  await expect(tabs).toHaveCount(4);
+  assert.deepEqual(await tabs.locator('span').allTextContents(), ['OPTIONAL', 'DAY 1', 'DAY 2', 'DAY 3']);
+  const panel = page.getByRole('tabpanel');
+  await expect(panel).toHaveAccessibleName('DAY 1 Fri, Mar 19');
+  await expect(panel).toContainText('Pinehurst No. 3');
+  await tabs.nth(1).press('ArrowLeft');
+  await expect(panel).toHaveAccessibleName('OPTIONAL Thu, Mar 18');
+  await expect(panel).toContainText('Meet the group at the clubhouse.');
+  await tabs.first().press('End');
+  await expect(panel).toHaveAccessibleName('DAY 3 Sun, Mar 21');
 });
 
 test('member itinerary opens the Eastern tournament day, not the visitor’s local tomorrow', async t => {

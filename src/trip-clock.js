@@ -7,6 +7,22 @@ const localDate = new Intl.DateTimeFormat('sv-SE', {
   day: '2-digit',
 });
 
+export function isPinehurst2027(tournament) {
+  return (tournament?.editionYear ?? tournament?.edition_year) === 2027 && tournament.name === 'Hereford Cup 2027';
+}
+
+// Number the Cup dates, not the visible tabs: one feed may be missing a day.
+const pinehurstCupDays = ['2027-03-19', '2027-03-20', '2027-03-21'];
+
+export function itineraryDayLabel(tournament, date, index, today = false) {
+  if (isPinehurst2027(tournament)) {
+    if (date === '2027-03-18') return 'OPTIONAL';
+    const day = pinehurstCupDays.indexOf(date) + 1;
+    if (day) return `DAY ${day}${today ? ' · TODAY' : ''}`;
+  }
+  return today ? 'TODAY' : `DAY ${index + 1}`;
+}
+
 // Work with the same Eastern day keys that groupPublicSchedule uses. A deliberate
 // tab selection is handled by the view, not by the clock or a background update.
 export function itineraryDay(groups, now = Date.now()) {
