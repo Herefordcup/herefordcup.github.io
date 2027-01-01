@@ -1,0 +1,162 @@
+/* Shared access card. All selectors are isolated from the member and admin workspaces. */
+#signInPanel {
+  padding: 0;
+  width: 444px;
+  max-width: calc(100vw - 24px);
+  max-height: calc(100dvh - 24px);
+  border: none;
+  border-radius: 7px;
+  background: #fcfbf8;
+  box-shadow: 0 12px 90px #0003;
+  overscroll-behavior: contain;
+}
+#signInPanel::backdrop { background: #0d1112a8; }
+#authView {
+  --access-wine: #750014;
+  position: relative;
+  background: #fcfbf8;
+  color: #17191c;
+  font:
+    500 16px/1.45 'DM Sans',
+    Arial,
+    sans-serif;
+  width: 100%;
+  max-width: 444px;
+  margin: 0 auto;
+  text-align: left;
+  border: none;
+  border-top: 4px solid var(--access-wine);
+  border-radius: 7px;
+  padding: clamp(20px, 4vw, 36px);
+}
+#authView [hidden] { display: none !important; }
+#authView button { cursor: pointer; touch-action: manipulation; }
+#authView button:disabled { cursor: wait; opacity: 0.7; }
+#authView :focus-visible { outline: 3px solid #c75428; outline-offset: 2px; }
+#authView .access-close {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  display: grid;
+  place-content: center;
+  width: 44px;
+  height: 44px;
+  background: transparent;
+  border: 0;
+  border-radius: 50%;
+  font:
+    400 26px/1 Arial,
+    sans-serif;
+  color: #515554;
+}
+#authView .access-close:hover { background: #ecece6; }
+#authView .access-kicker {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 10px;
+  font-weight: 750;
+  color: var(--access-wine);
+  text-transform: uppercase;
+  letter-spacing: 0.16em;
+  line-height: 18px;
+  margin: 0;
+}
+#authView .access-kicker::before { content: ''; width: 19px; height: 2px; background: currentColor; }
+#authView #authTitle { font: 750 clamp(26px, 4.6vw, 32px) / 1.045 'Libre Franklin', Arial, sans-serif; letter-spacing: -0.053em; margin: 12px 0 0; }
+#authView #authTitle em { color: var(--access-wine); letter-spacing: -0.043em; white-space: nowrap; }
+#authModeSelector { display: grid; grid-template-columns: 1fr 1fr; border-bottom: 1px solid #d6d4cc; margin: 13px 0 20px; }
+#authModeSelector button {
+  border: 0;
+  background: none;
+  min-height: 44px;
+  text-align: center;
+  font:
+    720 14px/1.25 'DM Sans',
+    Arial,
+    sans-serif;
+  color: #5f6464;
+  padding: 5px;
+}
+#authModeSelector button[aria-selected='true'] { color: var(--access-wine); box-shadow: inset 0 -3px var(--access-wine); }
+#authModeSelector button:hover { background: #75001406; }
+#authIntro,
+#authAccessNote { margin: 12px 0 15px; font-size: 13.5px; line-height: 1.38; color: #505654; }
+#googleSignIn,
+#emailAuthSubmit {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 11px;
+  border-radius: 4px;
+  min-height: 46px;
+  padding: 8px 10px;
+  font:
+    700 15px/1.3 'DM Sans',
+    Arial,
+    sans-serif;
+}
+#googleSignIn { border: 1px solid #c8c7c1; background: white; color: #17191c; }
+#googleSignIn svg { flex: none; }
+#googleSignIn:hover { border-color: #6f716e; }
+#authDivider { display: flex; align-items: center; justify-content: center; gap: 14px; color: #5f6464; font-size: 12px; margin: 16px 0; }
+#authDivider::before,
+#authDivider::after { content: ''; border-top: 1px solid #d6d4cc; flex: 1; }
+#emailAuthForm { display: grid; gap: 12px; }
+#emailAuthForm label,
+.password-line { display: block; font-size: 13px; font-weight: 700; line-height: 1.45; }
+#emailAuthForm input {
+  display: block;
+  appearance: none;
+  min-height: 44px;
+  padding: 8px 13px;
+  margin-top: 5px;
+  width: 100%;
+  min-width: 0;
+  border: 1px solid #d4d3cf;
+  border-radius: 4px;
+  background: white;
+  color: #17191c;
+  font:
+    500 16px/1.35 'DM Sans',
+    Arial,
+    sans-serif;
+}
+#emailAuthForm input:focus { border-color: var(--access-wine); }
+#emailAuthForm .password-line { display: flex; justify-content: space-between; gap: 10px; align-items: center; }
+#forgotPassword {
+  position: relative;
+  min-height: 0;
+  padding: 0;
+  background: none;
+  border: 0;
+  color: var(--access-wine);
+  font-size: 13px;
+  font-weight: 700;
+}
+#forgotPassword::before { content: ''; position: absolute; inset: -12px 0 -4px; }
+#forgotPassword:hover { text-decoration: underline; }
+#emailAuthSubmit { background: var(--access-wine); color: white; border: 0; min-height: 47px; }
+#emailAuthSubmit::after { content: '→'; font-size: 18px; }
+#emailAuthSubmit:hover { background: #971a34; }
+#authMessage { font-size: 14px; line-height: 1.35; margin: 13px 0 0; overflow-wrap: anywhere; }
+#authMessage:empty { display: none; }
+#authMessage.is-error { color: var(--access-wine); }
+.portal-main:has(> #authView:not([hidden])) { padding: clamp(14px, 4vh, 40px) 12px; }
+@media (max-width: 500px), (max-height: 690px) {
+  #authView { padding: 22px; }
+  #authView #authTitle { font-size: clamp(23px, 6.4vw, 28px); }
+  #authModeSelector { margin: 10px 0 15px; }
+  #authDivider { margin: 12px 0; }
+  #emailAuthForm { gap: 9px; }
+  #emailAuthSubmit { min-height: 45px; }
+  #authAccessNote { font-size: 13px; margin-bottom: 10px; }
+}
+@media (max-width: 365px), (max-height: 590px) {
+  #authView { padding: 16px; }
+  #authView .access-close { top: 3px; right: 5px; }
+  #authModeSelector button { font-size: 13px; }
+  .portal-main:has(> #authView:not([hidden])) { padding-block: 10px; }
+  #authView #authTitle { margin-top: 6px; }
+}

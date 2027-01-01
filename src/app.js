@@ -1,8 +1,9 @@
 import { formatMatchStatus } from './scoring.js';
-import { formatHomeDate, formatItineraryTime, formatPublicPoints, groupPublicSchedule, hasPublishedPublicPairings } from './home.js?v=itinerary-1';
-import { teeTimeColumn } from './itinerary-tee-times.js?v=itinerary-tee-times-1';
-import { loadLegacyArchive, loadPublicTournamentPreview } from './supabase.js?v=email-notices-1';
-import { renderLegacyWinners } from './legacy.js?v=skills-place-archive-1';
+import { formatHomeDate, formatHomeDateRange, formatItineraryTime, formatPublicPoints, groupPublicSchedule, hasPublishedPublicPairings } from './home.js?v=itinerary-1';
+import { teeTimeColumn, firstItineraryStart } from './itinerary-tee-times.js?v=itinerary-tee-times-1';
+import { loadLegacyArchive, loadPublicTournamentPreview } from './supabase.js?v=pinehurst-weekend-1';
+import { renderLegacyWinners } from './legacy.js?v=pinehurst-weekend-1';
+import { pinehurst, renderInvitation, tick } from './invitation.js?v=pinehurst-weekend-1';
 
 const previewStatus = document.querySelector('#previewStatus');
 const tournamentMeta = document.querySelector('#tournamentMeta');
@@ -60,7 +61,7 @@ function pairingBlock(label, names, teamClass = '') {
 
 function matchCard(match, index) {
   const card = element('article', 'match-card');
-  const matchNumber = element('div', 'match-number', String(index + 1).padStart(2, '0'));
+  const matchNumber = element('div', 'match-number assistive', String(index + 1).padStart(2, '0'));
   const segments = match.segments ?? [];
   const onlySegment = segments.length === 1 ? segments[0] : null;
   const pendingLabel = segments.length > 1 ? 'See segment lineups' : 'Pairing pending';
@@ -88,124 +89,301 @@ function matchCard(match, index) {
   return card;
 }
 
-function itineraryCard(event) {
-  const card = element('article', 'itinerary-card');
+function itineraryCard(event, upcoming) {
+  const card = element('article', 'row itinerary-card');
+  card.dataset.upcoming = String(upcoming);
   const time = teeTimeColumn(event.title, event.teeTimes)
     ?? element('div', 'itinerary-time', formatItineraryTime(event.startsAt, event.endsAt, event.timePrecision));
-  const details = element('div', 'itinerary-details');
+  const column = element('div', 'times');
+  if (upcoming) column.append(element('span', 'nextMark', 'Up next'));
+  else if (event.isCompetitive) column.append(element('small', '', 'Cup round'));
+  column.append(time);
+  const details = element('div', 'eventBody itinerary-details');
   details.append(element('strong', '', event.title));
-  const context = [formatName(event.eventType), event.course].filter(Boolean).join(' · ');
-  if (context) details.append(element('span', '', context));
-  if (event.publicDetails) details.append(element('span', '', event.publicDetails));
-  const badge = element('span', event.isCompetitive ? 'event-badge competitive' : 'event-badge',
-    event.isCompetitive ? 'Cup event' : 'Itinerary');
-  card.append(time, details, badge);
+  if (event.course && event.course !== event.title) {
+    details.append(element('p', '', [formatName(event.eventType), event.course].filter(Boolean).join(' · ')));
+  }
+  if (event.publicDetails && event.publicDetails !== 'Confirmed.') details.append(element('p', '', event.publicDetails));
+  details.append(element('span', 'event-badge assistive', event.isCompetitive ? 'Cup event' : 'Itinerary'));
+  const icon = element('span', 'eventIcon');
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('class', 'ic');
+  svg.setAttribute('aria-hidden', 'true');
+  const use = document.createElementNS(svg.namespaceURI,'use');
+  use.setAttribute('href', event.eventType === 'meal' ? '#dinner' : event.eventType === 'travel' ? '#travel' : '#flag');
+  svg.append(use);
+  icon.append(svg);
+  card.append(column, details, icon);
   return card;
 }
 
+let feed = null;
+let selection = null;
+let clockState = null;
+let inFlight = false;
+let refreshAfter = 0;
+let lastRender = '';
+
 function renderActiveDay() {
   const group = scheduleGroups.find(item => item.date === activeDate);
-  sessionTabs.querySelectorAll('[role="tab"]').forEach(tab => {
-    tab.setAttribute('aria-selected', String(tab.dataset.date === activeDate));
-  });
+  const isToday = clockState.inTrip && activeDate === clockState.today;
+  document.querySelector('#itTitle').textContent = isToday ? 'Today’s itinerary' : 'Trip itinerary';
+  for (const tab of sessionTabs.children) {
+    const selected = tab.dataset.date === activeDate;
+    tab.setAttribute('aria-selected', String(selected));
+    tab.tabIndex = selected ? 0 : -1;
+    if (selected) matchList.setAttribute('aria-labelledby', tab.id);
+  }
   if (!group) {
+    matchList.removeAttribute('aria-labelledby');
     matchList.replaceChildren(element('p', 'preview-message', 'Tournament schedule has not been published yet.'));
     return;
   }
   let matchIndex = 0;
   matchList.replaceChildren(...group.items.map(item => {
-    if (item.kind === 'event') return itineraryCard(item.data);
-    const card = matchCard(item.data, matchIndex);
-    matchIndex += 1;
-    return card;
+    if (item.kind === 'event') return itineraryCard(item.data, isToday && clockState.next?.event === item.data);
+    return matchCard(item.data, matchIndex++);
   }));
 }
 
+function chooseDay(date) {
+  selection = date;
+  activeDate = selection ?? clockState.day;
+  renderActiveDay();
+}
+
 function renderTabs(tournament) {
-  const tabs = scheduleGroups.map((group, index) => {
+  const focused = document.activeElement?.dataset.date;
+  const tabs = scheduleGroups.map(({ date }, index) => {
     const tab = element('button');
     tab.type = 'button';
     tab.role = 'tab';
-    tab.dataset.date = group.date;
-    tab.setAttribute('aria-selected', String(group.date === activeDate));
-    // The organizer designated this trip's Thursday only, not the first day of every Cup.
-    const optionalThursday = tournament.editionYear === 2027 && tournament.name === 'Hereford Cup 2027'
-      && group.date === '2027-03-18';
-    const dateLabel = formatHomeDate(group.date, { weekday: 'short' });
-    tab.append(
-      element('span', '', `DAY ${index + 1}${optionalThursday ? ' · OPTIONAL' : ''}`),
-      document.createTextNode(dateLabel),
-    );
-    tab.addEventListener('click', () => {
-      activeDate = group.date;
-      renderActiveDay();
-    });
+    tab.id = `date-${date}`;
+    tab.dataset.date = date;
+    tab.setAttribute('aria-controls', 'matchList');
+    const optional = pinehurst(tournament) && date === '2027-03-18';
+    const today = clockState.inTrip && date === clockState.today;
+    const label = optional ? `DAY ${index + 1} · OPTIONAL` : today ? 'TODAY' : `DAY ${index + 1}`;
+    tab.append(element('span', 'day-label', label), document.createTextNode(formatHomeDate(date, {weekday:'short'})));
+    tab.addEventListener('click', () => chooseDay(date));
     return tab;
   });
+  sessionTabs.classList.toggle('four-days', tabs.length === 4);
   sessionTabs.replaceChildren(...tabs);
+  renderActiveDay();
+  if (focused) tabs.find(tab => tab.dataset.date === focused)?.focus({preventScroll:true});
 }
 
+sessionTabs.addEventListener('keydown', event => {
+  if (event.ctrlKey || event.altKey || event.metaKey) return;
+  const tabs = [...sessionTabs.children];
+  const i = tabs.indexOf(event.target);
+  if (i < 0) return;
+  const next = {ArrowRight:(i+1)%tabs.length,ArrowLeft:(i+tabs.length-1)%tabs.length,Home:0,End:tabs.length-1}[event.key];
+  if (!Number.isInteger(next)) return;
+  event.preventDefault();
+  tabs[next].click();
+  tabs[next].focus();
+});
+document.querySelector('#showToday').addEventListener('click', () => chooseDay(null));
+const scoreToggle = document.querySelector('#scoreToggle');
+scoreToggle.addEventListener('click', () => {
+  const details = document.querySelector('#scoreDetail');
+  details.hidden = !details.hidden;
+  scoreToggle.setAttribute('aria-expanded', String(!details.hidden));
+});
+
 function renderTotals(totals = {}) {
-  const blue = totals.blue == null ? null : Number(totals.blue);
-  const white = totals.white == null ? null : Number(totals.white);
-  const blueKnown = Number.isFinite(blue);
-  const whiteKnown = Number.isFinite(white);
-  document.querySelector('#cardinalTotal').textContent = formatPublicPoints(blueKnown ? blue : null);
-  document.querySelector('#silverTotal').textContent = formatPublicPoints(whiteKnown ? white : null);
-  const decided = blueKnown && whiteKnown ? blue + white : 0;
-  document.querySelector('#scoreProgress').style.width = `${decided > 0 ? (blue / decided) * 100 : 50}%`;
+  for (const [id, value] of [['cardinalTotal',totals?.blue],['silverTotal',totals?.white]]) {
+    const node = document.getElementById(id);
+    const points = formatPublicPoints(value);
+    if (node.textContent === points) continue;
+    if (points.endsWith('½')) node.replaceChildren(points.slice(0,-1),element('span','','½'));
+    else node.textContent = points;
+  }
+  const wide = ['cardinalTotal','silverTotal'].some(id => document.getElementById(id).textContent.length >= 3);
+  document.querySelector('.matchup').classList.toggle('wide', wide);
 }
 
 function renderUnknownTotals() {
-  document.querySelector('#cardinalTotal').textContent = '—';
-  document.querySelector('#silverTotal').textContent = '—';
-  document.querySelector('#scoreProgress').style.width = '50%';
+  renderTotals({});
 }
 
 function renderPreviewMessage(message, state) {
+  feed = null;
+  selection = null;
+  lastRender = '';
   previewStatus.textContent = message;
   previewStatus.dataset.state = state;
   tournamentMeta.textContent = '';
+  document.querySelector('#scoreSummary').textContent = message;
+  document.querySelector('#itTitle').textContent = 'Trip itinerary';
   sessionTabs.replaceChildren();
+  matchList.removeAttribute('aria-labelledby');
   matchList.replaceChildren(element('p', 'preview-message', message));
   pairingNotice.hidden = true;
   renderUnknownTotals();
+  renderInvitation(null, [], Date.now());
+}
+
+function updateSchedule(now, changed = false) {
+  if (!feed) return;
+  const previous = clockState;
+  clockState = renderInvitation(feed.tournament, scheduleGroups, now);
+  if (!scheduleGroups.some(group => group.date === selection)) selection = null;
+  activeDate = selection ?? clockState.day;
+  if (changed || previous?.today !== clockState.today) renderTabs(feed.tournament);
+  else if (previous?.next?.start !== clockState.next?.start) renderActiveDay();
+}
+
+function scoreInfo(preview) {
+  const {tournament, totals} = preview;
+  const named = tournament.status === 'live' ? 'In play' : clockState.inTrip ? 'Cup weekend' : tournament.status === 'setup' ? 'Preseason' : 'Upcoming';
+  const blue = totals?.blue, white = totals?.white;
+  const competition = scheduleGroups.flatMap(group => group.items).find(item => item.kind === 'event' && item.data.isCompetitive);
+  let summary = 'Official schedule and finalized results';
+  if (clockState.today < tournament.startsOn && competition) {
+    const start = competition.data;
+    summary = `Cup play begins ${formatHomeDate(start.startsAt, {weekday:'long',month:'long'})} at ${start.title}.`;
+  } else if (Number.isFinite(blue) && Number.isFinite(white)) {
+    const lead = Math.abs(blue-white);
+    summary = lead ? `Team ${blue > white ? 'Blue' : 'White'} leads by ${formatPublicPoints(lead)} ${lead === 1 ? 'point' : 'points'}.` : 'All square.';
+  }
+  document.querySelector('#scoreSummary').textContent = summary;
+  tournamentMeta.textContent = `${tournament.name} · ${formatHomeDateRange(tournament.startsOn,tournament.endsOn)} · Updated ${formatItineraryTime(Date.now())} ET`;
+  previewStatus.textContent = named;
+  previewStatus.dataset.state = 'ready';
 }
 
 async function startPublicPreview() {
+  if (inFlight || document.hidden) return;
+  inFlight = true;
+  const retryHistory = historyFailed;
   try {
     const preview = await loadPublicTournamentPreview();
-    if (!preview?.tournament) {
+    const tournament = preview?.tournament;
+    const previous = feed?.tournament;
+    const editionChanged = previous && (
+      !tournament || previous.editionYear !== tournament.editionYear || previous.name !== tournament.name
+    );
+    if (editionChanged || retryHistory) void startLegacyWinners();
+    if (!tournament) {
       renderPreviewMessage('Tournament preview has not been published yet.', 'empty');
       return;
     }
-
-    const tournament = preview.tournament;
-    previewStatus.textContent = 'Official schedule and finalized results';
-    previewStatus.dataset.state = 'ready';
-    tournamentMeta.textContent = `${tournament.name} · ${formatHomeDate(tournament.startsOn, { year: 'numeric' })}–${formatHomeDate(tournament.endsOn, { year: 'numeric' })}`;
+    if (editionChanged) selection = null;
+    const signature = JSON.stringify([tournament, preview.events, preview.matches]);
+    const changed = signature !== lastRender;
+    if (changed) {
+      const events = (preview.events ?? []).map(event => ({...event, startsAt:firstItineraryStart(event.teeTimes, event.startsAt)}));
+      scheduleGroups = groupPublicSchedule({events, matches:preview.matches});
+    }
+    feed = preview;
+    updateSchedule(Date.now(), changed);
     renderTotals(preview.totals);
-    scheduleGroups = groupPublicSchedule(preview);
-    activeDate = scheduleGroups[0]?.date ?? null;
-    renderTabs(tournament);
-    renderActiveDay();
+    scoreInfo(preview);
     pairingNotice.textContent = 'Pairings will appear after they are published.';
     pairingNotice.hidden = hasPublishedPublicPairings(preview.matches ?? []);
+    lastRender = signature;
   } catch {
-    renderPreviewMessage('Tournament preview is temporarily unavailable.', 'unavailable');
+    if (!feed || !lastRender) renderPreviewMessage('Tournament preview is temporarily unavailable.', 'unavailable');
+    else {
+      previewStatus.dataset.state = 'stale';
+      previewStatus.textContent = 'Last update unavailable';
+    }
+  } finally {
+    refreshAfter = Date.now() + (!feed || previewStatus.dataset.state === 'stale' || clockState?.inTrip || feed.tournament.status === 'live' ? 60_000 : 300_000);
+    inFlight = false;
   }
 }
 
+// Routine score polls keep the reader's selected day and don't reload the archive.
+let previousMinute;
+function heartbeat() {
+  if (document.hidden) return;
+  const now = Date.now();
+  if (now >= refreshAfter) void startPublicPreview();
+  const minute = Math.floor(now / 60_000);
+  if (previousMinute !== minute) {
+    updateSchedule(now);
+    previousMinute = minute;
+  } else tick(now);
+}
+setInterval(heartbeat, 1000);
+document.addEventListener('visibilitychange', heartbeat);
+window.addEventListener('pageshow', heartbeat);
+window.addEventListener('online', () => { refreshAfter = 0; heartbeat(); });
+
+let historyYears = [];
+let historyRevision = 0;
+let historyFailed = false;
 async function startLegacyWinners() {
+  // A transition can overtake the initial summary read. Only the newest request may publish.
+  const revision = ++historyRevision;
+  historyFailed = false;
   const container = document.querySelector('#legacyWinners');
+  const record = document.querySelector('#recordStats');
+  if (historyYears.length) {
+    // The open sheet's tabs and pending detail read belong to the old summary.
+    historyYears = [];
+    const panel = document.querySelector('#panel');
+    if (panel?.open) panel.close();
+    renderLegacyWinners({ container, record, editions: [], emptyMessage: 'Updating Cup history…' });
+  }
   try {
-    renderLegacyWinners({ container, editions: await loadLegacyArchive() });
+    const editions = await loadLegacyArchive({ summaryOnly: true });
+    if (revision !== historyRevision) return;
+    renderLegacyWinners({ container, record, editions });
+    historyYears = editions;
   } catch {
-    renderLegacyWinners({ container, editions: [], emptyMessage: 'Champion history is temporarily unavailable.' });
+    if (revision !== historyRevision) return;
+    historyFailed = true;
+    renderLegacyWinners({ container, record, editions: [], emptyMessage: 'Cup history is temporarily unavailable.' });
   }
 }
 
-startPublicPreview();
+// Enhance the ordinary portal and archive links without replacing either page.
+// Keep modifier-click, open-in-new-tab and browser fallback behavior intact.
+let opening = false;
+document.addEventListener('click', async event => {
+  const link = event.target.closest('a[data-player], a[data-past]');
+  if (!link || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  if (!window.HTMLDialogElement || (link.hasAttribute('data-past') && !historyYears.length)) return;
+  event.preventDefault();
+  if (opening) return;
+  opening = true;
+  link.setAttribute('aria-busy','true');
+  try {
+    if (link.hasAttribute('data-player')) {
+      const {openPlayerAccess} = await import('./player-access.js?v=pinehurst-weekend-1');
+      if (await openPlayerAccess(document.querySelector('#signInPanel'))) return;
+    } else {
+      const {openPastTrips} = await import('./trip-results.js?v=pinehurst-weekend-1');
+      if (openPastTrips(historyYears,link.dataset.year)) return;
+    }
+  } catch { /* Use the full page if the optional sheet cannot load. */ }
+  finally {
+    opening = false;
+    link.removeAttribute('aria-busy');
+  }
+  window.location.assign(link.href);
+});
+
+// Decorative course contours from the invitation.
+const contours = document.querySelector('.contours');
+for (const side of [0, 1]) {
+  for (let i = 0; i < 23; i++) {
+    const at = i * 18;
+    const path = document.createElementNS(contours.namespaceURI, 'path');
+    if (side) path.setAttribute('transform', 'translate(1600 140) scale(-1 -1)');
+    path.setAttribute('fill','none');
+    path.setAttribute('stroke','currentColor');
+    path.setAttribute('d', `M ${at - 80} -5 C ${at - 106} 52,${at - 10} ${52+i},${at-57} 89 S ${at-45} ${141-i},${at-20} 161`);
+    contours.append(path);
+  }
+}
+
+heartbeat();
 startLegacyWinners();
 
 if ('serviceWorker' in navigator) {

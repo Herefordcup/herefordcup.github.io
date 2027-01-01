@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
 const html = await readFile(new URL('../portal.html', import.meta.url), 'utf8');
-const script = await readFile(new URL('../src/portal.js', import.meta.url), 'utf8');
+const portal = await readFile(new URL('../src/portal.js', import.meta.url), 'utf8');
+const access = await readFile(new URL('../src/player-access.js', import.meta.url), 'utf8');
+const script = [portal, access].join('\n');
 
 test('player access offers account creation, email signin, and Google', () => {
   for (const id of [
@@ -45,6 +47,8 @@ test('portal remains a browser website without install metadata', () => {
 });
 
 test('portal wires every account method to the Supabase auth layer', () => {
+  assert.match(portal, /connectPlayerAccess\(authView/);
+  assert.match(portal, /await access\.recover\(\)/);
   for (const authMethod of [
     'signUpWithEmail',
     'signInWithEmail',

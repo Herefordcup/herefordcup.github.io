@@ -20,6 +20,7 @@ after(async () => { await browser?.close(); });
 // Real public page and assets with an anonymous, disposable preview response. No network passthrough.
 async function openPage(t, { width = 390, feed = { tournament, events, matches: [] } } = {}) {
   const page = await browser.newPage({ viewport: { width, height: 844 }, timezoneId: 'Asia/Tokyo', serviceWorkers: 'block' });
+  await page.clock.setFixedTime(new Date('2027-02-01T12:00:00Z'));
   t.after(() => page.close());
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
@@ -29,7 +30,7 @@ async function openPage(t, { width = 390, feed = { tournament, events, matches: 
     if (url.pathname === '/src/supabase.js') return route.fulfill({ contentType: 'text/javascript', body: `
       export const loadLegacyArchive = async () => [];
       export const loadPublicTournamentPreview = async () => ${feed === 'unavailable' ? '{ throw Error("unavailable"); }' : `(${JSON.stringify(feed)})`};` });
-    if (!/^\/(index\.html|styles\.css|itinerary-tee-times\.css|src\/[\w-]+\.js|assets\/icon\.svg)$/.test(url.pathname)) return route.abort();
+    if (!/^\/(index\.html|cup-home\.css|player-access\.css|assets\/pinehurst\/[\w.-]+|itinerary-tee-times\.css|src\/[\w-]+\.js|assets\/icon\.svg)$/.test(url.pathname)) return route.abort();
     return route.fulfill({ path: fileURLToPath(new URL(`..${url.pathname}`, import.meta.url)) });
   });
   await page.goto(`${origin}/index.html`);

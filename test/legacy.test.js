@@ -18,12 +18,14 @@ const supabaseScript = await readFile(new URL('src/supabase.js', root), 'utf8');
 const migrationUrl = new URL('supabase/migrations/009_legacy_archive.sql', root);
 const hardeningMigrationUrl = new URL('supabase/migrations/012_commentary_and_legacy_hardening.sql', root);
 
-test('public home shows a champions-only Legacy summary', () => {
+test('public home shows a linked results summary without fetching the full archive', () => {
   assert.doesNotMatch(indexHtml, /EST\. 2026/);
   assert.match(indexHtml, /EST\. 2023/);
   assert.match(indexHtml, /id="legacyWinners"/);
   assert.doesNotMatch(indexHtml, /id="legacyTimeline"|id="legacyDetails"|id="legacyGallery"/);
   assert.match(appScript, /renderLegacyWinners/);
+  assert.match(appScript, /summaryOnly:\s*true/);
+  assert.match(indexHtml, /href="past-trips\.html"/);
   assert.doesNotMatch(appScript, /renderLegacyArchive/);
 });
 
@@ -47,8 +49,8 @@ test('uploaded Past Trips photos open in an accessible full-view dialog', () => 
   assert.match(pastTripsScript, /showModal\(\)/);
   assert.match(pastTripsScript, /legacyPhotoDialog\.close\(\)/);
   assert.match(pastTripsHtml, /href="past-trips\.css\?v=legacy-scorecards-4"/);
-  assert.match(pastTripsHtml, /src="src\/past-trips\.js\?v=email-notices-1"/);
-  assert.match(pastTripsScript, /from '\.\/legacy\.js\?v=skills-place-archive-1'/);
+  assert.match(pastTripsHtml, /src="src\/past-trips\.js\?v=pinehurst-weekend-1"/);
+  assert.match(pastTripsScript, /from '\.\/legacy\.js\?v=pinehurst-weekend-1'/);
 });
 
 test('legacy schema is publicly readable, admin-write-only, and seeds the known trips without fabricated winners', async () => {
@@ -215,8 +217,8 @@ test('Legacy admin renders final-score reconciliation and blocks an invalid conf
 
 test('Legacy admin cache-busts each changed browser dependency', () => {
   assert.match(adminHtml, /href="admin\.css\?v=compact-scorecard-1"/);
-  assert.match(adminHtml, /src="src\/admin\.js\?v=draft-handoff-1"/);
-  assert.match(adminScript, /from '\.\/supabase\.js\?v=email-notices-1'/);
+  assert.match(adminHtml, /src="src\/admin\.js\?v=pinehurst-weekend-1"/);
+  assert.match(adminScript, /from '\.\/supabase\.js\?v=pinehurst-weekend-1'/);
   assert.match(adminScript, /from '\.\/legacy-ledger\.js\?v=legacy-ledger-2'/);
 });
 
@@ -298,14 +300,14 @@ test('public Past Trips shows skills places and awards without calling runners-u
 
 test('Past Trips cache-busts every changed scorecard dependency', async () => {
   assert.match(pastTripsHtml, /href="past-trips\.css\?v=legacy-scorecards-4"/);
-  assert.match(pastTripsHtml, /src="src\/past-trips\.js\?v=email-notices-1"/);
-  assert.match(pastTripsScript, /from '\.\/supabase\.js\?v=email-notices-1'/);
-  assert.match(pastTripsScript, /from '\.\/legacy\.js\?v=skills-place-archive-1'/);
-  assert.match(indexHtml, /src="src\/app\.js\?v=itinerary-tee-times-1"/);
-  assert.match(appScript, /from '\.\/supabase\.js\?v=email-notices-1'/);
-  assert.match(appScript, /from '\.\/legacy\.js\?v=skills-place-archive-1'/);
-  assert.match(portalHtml, /src="src\/portal\.js\?v=draft-handoff-1"/);
+  assert.match(pastTripsHtml, /src="src\/past-trips\.js\?v=pinehurst-weekend-1"/);
+  assert.match(pastTripsScript, /from '\.\/supabase\.js\?v=pinehurst-weekend-1'/);
+  assert.match(pastTripsScript, /from '\.\/legacy\.js\?v=pinehurst-weekend-1'/);
+  assert.match(indexHtml, /src="src\/app\.js\?v=pinehurst-weekend-1"/);
+  assert.match(appScript, /from '\.\/supabase\.js\?v=pinehurst-weekend-1'/);
+  assert.match(appScript, /from '\.\/legacy\.js\?v=pinehurst-weekend-1'/);
+  assert.match(portalHtml, /src="src\/portal\.js\?v=pinehurst-weekend-1"/);
   const portalScript = await readFile(new URL('src/portal.js', root), 'utf8');
-  assert.match(portalScript, /from '\.\/supabase\.js\?v=email-notices-1'/);
+  assert.match(portalScript, /from '\.\/supabase\.js\?v=pinehurst-weekend-1'/);
   assert.match(portalScript, /from '\.\/member\.js\?v=member-role-1'/);
 });

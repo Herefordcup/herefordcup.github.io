@@ -102,6 +102,8 @@ export async function getSupabase() {
   if (!hasSupabaseConfig()) return null;
   if (client) return client;
   const { createClient } = await import('https://esm.sh/@supabase/supabase-js@2');
+  // The schedule and history may have awaited the same SDK import together.
+  if (client) return client;
   client = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
     auth: { persistSession: true, detectSessionInUrl: true, flowType: 'pkce' },
   });
@@ -613,29 +615,36 @@ export async function saveTournamentRule({ ruleId = null, tournamentId, title, b
   return data;
 }
 
-export async function loadLegacyArchive() {
-  const supabase = await getSupabase();
+const editionSummary = 'edition_year,venue,destination,status,published,winner_name,final_score,cardinal_total,silver_total,score_confidence';
+const roundSummary = 'event_group,sort_order,public_visible,points_available,cardinal_points,silver_points,confidence';
+
+// The landing page only needs the record. A result sheet requests point columns
+// for one year. Only the full archive needs matchup labels and photo metadata.
+export async function loadLegacyArchive({ summaryOnly = false, year, client: supplied } = {}) {
+  const supabase = supplied ?? await getSupabase();
   if (!supabase) return [];
-  const { data, error } = await supabase.from('legacy_editions')
-    .select('*, legacy_results(*), legacy_photos(*)')
-    .eq('published', true)
-    .order('edition_year', { ascending: true })
-    .order('sort_order', { referencedTable: 'legacy_results', ascending: true })
-    .order('sort_order', { referencedTable: 'legacy_photos', ascending: true });
+  const details = year !== undefined;
+  if (details && !Number.isInteger(year)) throw new Error('Invalid trip year.');
+  const columns = summaryOnly ? editionSummary : details
+    ? `${editionSummary},legacy_results(${roundSummary})`
+    : `${editionSummary},legacy_results(${roundSummary},format_label,label,cardinal_entry,silver_entry,source_type,result),legacy_photos(caption,storage_path,sort_order)`;
+  let query = supabase.from('legacy_editions').select(columns).eq('published', true);
+  if (details) query = query.eq('edition_year', year);
+  query = query.order('edition_year', { ascending: true });
+  if (!summaryOnly) query = query.order('sort_order', { referencedTable: 'legacy_results', ascending: true });
+  if (!summaryOnly && !details) query = query.order('sort_order', { referencedTable: 'legacy_photos', ascending: true });
+  const { data, error } = await query;
   if (error) throw error;
-  const editions = data ?? [];
-  await Promise.all(editions.flatMap(edition => (edition.legacy_photos ?? []).map(async photo => {
-    const { data: signed, error: signedError } = await supabase.storage
-      .from('legacy-photos')
-      .createSignedUrl(photo.storage_path, 3600);
-    if (signedError) throw signedError;
-    photo.signed_url = signed.signedUrl;
-  })));
-  return editions;
+  return data ?? [];
 }
 
-export function legacyPhotoUrl(photo) {
-  return photo?.signed_url ?? '';
+// Called by the full Past Trips view for the selected, published edition only.
+export async function legacyPhotoUrl(photo) {
+  const supabase = await getSupabase();
+  if (!supabase || !photo.storage_path) return '';
+  const { data, error } = await supabase.storage.from('legacy-photos').createSignedUrl(photo.storage_path, 3600);
+  if (error) throw error;
+  return data.signedUrl;
 }
 
 function assignOptionalNumber(payload, column, value) {

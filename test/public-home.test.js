@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises';
 const migrationUrl = new URL('../supabase/migrations/027_public_tournament_preview.sql', import.meta.url);
 const appUrl = new URL('../src/app.js', import.meta.url);
 const indexUrl = new URL('../index.html', import.meta.url);
-const stylesUrl = new URL('../styles.css', import.meta.url);
+const stylesUrl = new URL('../cup-home.css', import.meta.url);
 const cachePaths = [
   '../src/admin.js', '../src/portal.js', '../src/past-trips.js',
   '../admin.html', '../portal.html', '../past-trips.html',
@@ -122,7 +122,7 @@ test('homepage standings show only each team point total without a first-to targ
   ]);
   assert.doesNotMatch(html, /FIRST TO|id="targetPoints"|class="score-center"/i);
   assert.doesNotMatch(app, /targetPoints/);
-  assert.match(css, /\.scoreboard\{[^}]*grid-template-columns:1fr 1fr/i);
+  assert.match(css, /\.matchup\s*\{[^}]*grid-template-columns:\s*1fr auto 1fr/i);
 });
 
 test('homepage is a read-only RPC preview with explicit loading, empty, and unavailable states', async () => {
@@ -148,23 +148,24 @@ test('homepage is a read-only RPC preview with explicit loading, empty, and unav
 
 test('White shield is white with dark text and a visible border while Blue stays MIT blue', async () => {
   const css = await readFile(stylesUrl, 'utf8');
-  assert.match(css, /\.team-cardinal \.team-code\{[^}]*background:var\(--team-blue\)/i);
-  assert.match(css, /\.team-silver \.team-code\{[^}]*background:var\(--white\)[^}]*color:var\(--ink\)[^}]*border:[^;}]+/i);
-  assert.doesNotMatch(css, /\.team-silver \.team-code\{[^}]*background:var\(--silver\)/i);
+  assert.match(css, /\.team-cardinal \.team-code\s*\{[^}]*background:\s*var\(--team-blue\)/i);
+  assert.match(css, /\.team-silver \.team-code\s*\{[^}]*background:\s*white/i);
+  assert.match(css, /\.team-silver \.team-code\s*\{[^}]*color:\s*var\(--ink\)/i);
+  assert.match(css, /\.team-silver \.team-code\s*\{[^}]*border:\s*1px solid/i);
 });
 
 test('public itinerary and dynamic day tabs include narrow-screen overflow protection', async () => {
   const css = await readFile(stylesUrl, 'utf8');
-  assert.match(css, /\.session-tabs\{[^}]*repeat\(auto-fit,minmax\(150px,1fr\)\)/i);
-  assert.match(css, /\.itinerary-card\{[^}]*display:grid/i);
-  assert.match(css, /\.pairing strong\{[^}]*overflow-wrap:anywhere/i);
-  assert.match(css, /@media\(max-width:800px\)[\s\S]*\.session-tabs\{[^}]*repeat\(2,minmax\(0,1fr\)\)/i);
+  assert.match(css, /\.days\s*\{[^}]*grid-template-columns:\s*repeat\(4,\s*1fr\)/i);
+  assert.match(css, /\.row\s*\{[^}]*display:\s*grid/i);
+  assert.match(css, /\.pairing strong\s*\{[^}]*overflow-wrap:\s*anywhere/i);
+  assert.match(css, /@container page \(max-width:\s*687px\)[\s\S]*\.days:not\(\.four-days\)\s*\{[^}]*repeat\(2,\s*minmax\(0,\s*1fr\)\)/i);
 });
 
 test('all entrypoints that reach changed shared modules are cache-busted together', async () => {
   const sources = await Promise.all(cachePaths.map(path => readFile(new URL(path, import.meta.url), 'utf8')));
   for (const [index, source] of sources.slice(0, 3).entries()) {
-    const expected = 'email-notices-1';
+    const expected = 'pinehurst-weekend-1';
     assert.ok(source.includes(`supabase.js?v=${expected}`), `missing shared data cache key in ${cachePaths[index]}`);
   }
   assert.match(sources[1], /home\.js\?v=itinerary-1/);
