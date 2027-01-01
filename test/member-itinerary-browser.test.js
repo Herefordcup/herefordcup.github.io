@@ -264,3 +264,100 @@ for (const membership of ['signed-out', 'pending']) {
     await expect(page.locator('#schedulePreview')).toBeEmpty();
   });
 }
+
+test('a signed-in golfer shares only the chosen public day, never portal details or notes', async t => {
+  const page = await openHome(t, { width: 320, edition: { ...tournament, name:'Hereford Cup 2027' } });
+  await page.evaluate(() => {
+    history.replaceState(null, '', 'portal.html?view=home#my-account');
+    Object.defineProperty(navigator, 'share', { value:async payload => {window.shared=payload;} });
+  });
+  const panel = page.getByRole('tabpanel');
+  await expect(panel).toContainText('Meet the group at the clubhouse.');
+  await expect(panel.getByRole('button', { name:/Share Thursday/ })).toBeVisible({ timeout:1200 });
+  await panel.getByRole('button', { name:/Share Thursday/ }).click();
+  assert.deepEqual(await page.evaluate(()=>window.shared), {
+    title:'Hereford Cup · Thursday, March 18', url:'https://herefordcup.github.io/?day=2027-03-18#itinerary',
+  });
+  await page.getByRole('tab', { name:/Fri/ }).click();
+  await panel.getByRole('button',{ name:/Share Friday/ }).click();
+  assert.equal(await page.evaluate(()=>window.shared.url), 'https://herefordcup.github.io/?day=2027-03-19#itinerary');
+  assert.equal(page.url(), `${origin}/portal.html?view=home#my-account`);
+});
+
+test('member directions use the same public entrances and never send member notes or a guessed location', async t => {
+  const page = await openHome(t, { width: 320, edition:{ ...tournament, name:'Hereford Cup 2027' } });
+  const panel = page.getByRole('tabpanel');
+  const directions = panel.getByRole('link',{ name:/Directions/ });
+  await expect(directions).toHaveCount(2,{timeout:1200});
+  const target = async i => new URL(await directions.nth(i).getAttribute('href'));
+  assert.equal((await target(0)).searchParams.get('destination'),'442 Tobacco Road, Sanford, NC 27332');
+  assert.equal((await target(1)).searchParams.get('destination'),'1 Carolina Vista Drive, Pinehurst, NC 28374');
+  assert.doesNotMatch(decodeURIComponent((await target(0)).href), /player|group|meet|session|portal/i);
+  await page.getByRole('tab',{name:/Sun/}).click();
+  await expect(directions).toHaveCount(0);
+});
+
+test('player calendar omits TBD starts, private notes and cancelled events and labels approximate times', async t => {
+  const rows = [...events, { ...events[1], title: 'Cancelled dinner', status: 'cancelled' },
+    { ...events[3], title: 'The Matchbox', time_precision: 'exact', notes: 'Private booking',
+      tee_times: ['2027-03-18T15:52:00Z', '2027-03-18T20:32:00Z'] }];
+  const p = await openHome(t, {width: 320, rows, edition: {...tournament, name:'Hereford Cup 2027'}});
+  const add = title => p.getByRole('button', { name: `Add to Calendar: ${title}` });
+  await expect(add('Tobacco Road')).toHaveCount(0);
+  await expect(add('Cancelled dinner')).toHaveCount(0);
+  await expect(add('The Matchbox')).toBeVisible({ timeout: 1300 });
+  await add('The Matchbox').click();
+  const dialog = p.getByRole('dialog');
+  await dialog.getByRole('combobox').selectOption({ label: '11:52 AM ET' });
+  const hrefs = await dialog.getByRole('link').evaluateAll(links => links.map(a => decodeURIComponent(a.href)));
+  assert.equal(hrefs.length, 2);
+  for (const url of hrefs) {
+    assert.match(url, /20270318T155200Z/);
+    assert.doesNotMatch(url, /private|booking|fixture|user_id|portal|player|T203200Z/i);
+  }
+  await dialog.getByRole('button',{name:'Close'}).click();
+  await p.getByRole('tab', { name: /Sun/ }).click();
+  await add('Airport shuttle pickup').click();
+  await expect(dialog).toContainText('Around 1:30 PM ET');
+  const url = new URL(await dialog.getByRole('link',{ name:'Google Calendar' }).getAttribute('href'));
+  assert.match(url.searchParams.get('text'), /approximate/i);
+  assert.ok(!url.searchParams.has('location'));
+});
+
+test('a display-only tee list overrides the member reminder anchor, even when that anchor is TBD', async t => {
+  const rows = [{ ...events[3], tee_times: ['2027-03-18T18:12:00Z', '2027-03-18T18:24:00Z', '2027-03-18T18:36:00Z'] }];
+  const p = await openHome(t, { rows, edition: { ...tournament, name:'Hereford Cup 2027' } });
+  const add = p.getByRole('button',{name:'Add to Calendar: Tobacco Road'});
+  await expect(add).toBeVisible({timeout:1300});
+  await add.click();
+  const dialog = p.getByRole('dialog');
+  await expect(dialog.locator('option')).toHaveText(['Select a time', '2:12 PM ET', '2:24 PM ET', '2:36 PM ET']);
+  await dialog.getByRole('combobox').selectOption({ label: '2:24 PM ET' });
+  const file = decodeURIComponent(await dialog.getByRole('link', { name: /\.ics/ }).getAttribute('href'));
+  assert.match(file, /DTSTART:20270318T182400Z/);
+  assert.doesNotMatch(file, /T170000Z|T181200Z|T183600Z|Meet the group/);
+});
+
+test('member tee windows stay readable above the calendar actions on short phones and desktop', async t => {
+  const rows = [{...events[2], title:'Pinehurst No. 2', starts_at:'2027-03-20T14:12:00Z', ends_at:'2027-03-20T14:48:00Z'}];
+  const p = await openHome(t, {rows, edition:{...tournament, name:'Hereford Cup 2027'}});
+  for (const width of [320, 390, 1366]) {
+    await p.setViewportSize({width, height:568});
+    const card = p.locator('#schedulePreview article');
+    assert.equal(await card.locator('.itinerary-time').evaluate(el => {
+      const line = parseFloat(getComputedStyle(el).lineHeight);
+      return el.clientHeight <= line + 1 && el.scrollWidth <= el.clientWidth + 1;
+    }), true, `Keep 10:12–10:48 AM together at ${width}px`);
+    assert.equal(await card.locator('.itinerary-details strong').evaluate(title => {
+      const range = document.createRange();
+      range.selectNodeContents(title);
+      range.setStart(title.firstChild, title.textContent.indexOf('No.'));
+      return range.getClientRects().length;
+    }), 1, 'Keep the course number with No.');
+    const controls = await card.locator('.trip-action').evaluateAll(els => els.map(el=>el.getBoundingClientRect().toJSON()));
+    assert.equal(controls.length, 2);
+    assert.ok(controls.every(box => box.height >= 44 && box.right <= width));
+    assert.equal(controls[0].y, controls[1].y);
+    assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth <= innerWidth));
+  }
+});

@@ -308,3 +308,100 @@ test('a partner creating the shared round does not turn the same bound card into
   await page.locator('[data-cup-back]').click();await match(page,own.matches.id).click();await expect(gross).toBeVisible();await expect(gross).toHaveValue('5');
   assert.equal(await page.evaluate(()=>window.mounts.length),1);assert.deepEqual(s.writes,[]);
 });
+
+function calendarRound(courseId, title, start, end) {
+  return {tournament_id: edition, course_id: courseId, title, starts_at: start, ends_at: end,
+    event_type: 'golf', time_precision: 'exact', is_competitive: true, status: 'scheduled', notes: 'Private note'};
+}
+
+test('Home calendar verifies the signed-in golfer’s actual start instead of copying a group window or another card', async t => {
+  const s = state(), own = ordinary(142), other = ordinary(143), unrelated = ordinary(144), outside = ordinary(145);
+  s.data.tournament.name = 'Hereford Cup 2027';
+  s.data.events = [calendarRound(course.id, course.name, '2027-03-19T12:00:00Z', '2027-03-19T12:32:00Z')];
+  other.user_id = partner;
+  other.matches.starts_at = '2027-03-19T12:24:00Z';
+  unrelated.matches.course_id = uuid(40);
+  unrelated.matches.starts_at = '2027-03-19T12:00:00Z';
+  outside.matches.starts_at = '2027-03-19T12:33:00Z';
+  s.matches = [other, unrelated, outside, own];
+  const p = await open(t, s);
+  const add = p.getByRole('button', { name: 'Add to Calendar: Pinehurst No. 3' });
+  await add.click();
+  const dialog = p.getByRole('dialog');
+  await expect(dialog).toContainText('Your assigned tee time', {timeout:1600});
+  await expect(dialog).toContainText('8:16 AM ET');
+  await expect(dialog.getByRole('combobox')).toHaveCount(0);
+  const links = await dialog.getByRole('link').evaluateAll(list => list.map(a => decodeURIComponent(a.href)));
+  assert.equal(links.length, 2);
+  for (const href of links) {
+    assert.match(href, /20270319T121600Z/);
+    assert.doesNotMatch(href, /tee.window|DTEND:|T123200Z|T122400Z|T120000Z|T123300Z|Opponent|Partner|Golfer|Clubhouse group|0000-|Private/i);
+  }
+  await dialog.getByRole('button', {name: 'Close'}).click();
+  s.matches = [];
+  await add.click();
+  await expect(dialog).toContainText('group tee window');
+  await expect(dialog).not.toContainText('8:16 AM ET');
+  assert.deepEqual(s.fullReads, []);
+  assert.deepEqual(s.writes, []);
+  await expect(p.locator('#homeView')).toBeVisible();
+});
+
+test('a personal pair start comes from the published sheet, never from the scoring clock or stale account', async t => {
+  const s = state(), own = pair(146);
+  s.data.tournament.name = 'Hereford Cup 2027';
+  s.data.events = [calendarRound(own.course_id, own.course_name, '2027-03-19T17:40:00Z', '2027-03-19T18:20:00Z')];
+  own.started_at = '2027-03-19T17:58:00Z';
+  s.pairs = [own];
+  const p = await open(t, s);
+  const add = p.getByRole('button', { name: 'Add to Calendar: Pinehurst No. 4' });
+  const dialog = p.getByRole('dialog');
+  await add.click();
+  await expect(dialog).toContainText('group tee window');
+  await expect(dialog).not.toContainText('1:58 PM');
+  await p.keyboard.press('Escape');
+  s.sheet = { groups: [group('pairs', own, '2027-03-19T18:20:00Z')] };
+  await add.click();
+  await expect(dialog).toContainText('Your assigned tee time');
+  await expect(dialog).toContainText('2:20 PM ET');
+  await p.keyboard.press('Escape');
+  await p.evaluate(() => { window.testActor = 'another'; });
+  await add.click();
+  await expect(dialog).toContainText('Couldn’t verify your tee time');
+  await expect(dialog).not.toContainText('Your assigned tee time');
+  await expect(dialog).toContainText('group tee window');
+  assert.deepEqual(s.writes, []);
+});
+
+test('a stalled tee sheet falls back to the group window and a late response cannot switch a calendar choice', async t => {
+  const s = state(), texas = native('texas', 147, at('12'));
+  s.data.tournament.name = 'Hereford Cup 2027';
+  s.data.events = [calendarRound(course.id, course.name, '2027-03-19T12:00:00Z', '2027-03-19T12:32:00Z')];
+  s.matches = [texas];
+  s.sheet = { groups: [group('texas', texas.matches, at('12'))] };
+  const p = await open(t, s);
+  await p.evaluate(() => {
+    const rpc = window.rpc;
+    window.rpc = (name, args) => name === 'get_friday_tee_sheet'
+      ? new Promise(resolve => { window.releaseSheet = async () => { delete window.releaseSheet; resolve(await rpc(name, args)); }; }) : rpc(name, args);
+  });
+  const add = p.getByRole('button', { name:'Add to Calendar: Pinehurst No. 3' });
+  await add.click();
+  const dialog = p.getByRole('dialog');
+  await p.waitForFunction(() => Boolean(window.releaseSheet));
+  await expect(dialog.getByRole('link')).toHaveCount(0);
+  await p.clock.fastForward(12_000);
+  await expect(dialog).toContainText('Couldn’t verify your tee time', { timeout: 1400 });
+  const calendar = dialog.getByRole('link', { name:'Google Calendar' });
+  const groupCopy = await calendar.getAttribute('href');
+  assert.match(decodeURIComponent(groupCopy), /T120000Z\/20270319T123200Z/);
+  await p.evaluate(() => window.releaseSheet());
+  await expect(calendar).toHaveAttribute('href', groupCopy);
+  await p.keyboard.press('Escape');
+  await add.click();
+  await p.waitForFunction(() => Boolean(window.releaseSheet));
+  await p.evaluate(() => window.releaseSheet());
+  await expect(dialog).toContainText('Your assigned tee time');
+  await expect(dialog).toContainText('8:16 AM ET');
+  assert.deepEqual(s.writes, []);
+});

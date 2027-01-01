@@ -1,5 +1,6 @@
 import { formatHomeDate, formatItineraryTime, groupPublicSchedule } from './home.js?v=itinerary-1';
 import { firstItineraryStart, teeTimeColumn } from './itinerary-tee-times.js?v=itinerary-tee-times-1';
+import { addEventTools, dayTools } from './itinerary-tools.js?v=itinerary-tools-1';
 import { itineraryDay, itineraryDayLabel } from './trip-clock.js?v=pinehurst-days-1';
 
 function node(tag, className, text) {
@@ -9,7 +10,7 @@ function node(tag, className, text) {
   return el;
 }
 
-function eventCard(event) {
+function eventCard(event, tournament, calendarStarts) {
   const card = node('article', 'itinerary-card');
   const timed = event.time_precision !== 'tbd';
   const teeColumn = teeTimeColumn(event.title, event.tee_times);
@@ -29,10 +30,19 @@ function eventCard(event) {
 
   card.append(time, details, node('span', event.is_competitive ? 'event-badge competitive' : 'event-badge',
     event.is_competitive ? 'Cup event' : 'Itinerary'));
+  // The tools get no member notes, profile, group names or booking data.
+  if (!event.status || event.status === 'scheduled') {
+    const lookup = calendarStarts && event.course_id && event.tournament_id === tournament?.id
+      ? (start, end) => calendarStarts(event.course_id, start, end) : null;
+    addEventTools(card, {
+      title: event.title, eventType: event.event_type, startsAt: event.starts_at, endsAt: event.ends_at,
+      timePrecision: event.time_precision, teeTimes: event.tee_times,
+    }, tournament, lookup);
+  }
   return card;
 }
 
-export function renderMemberItinerary(container, events, tournament) {
+export function renderMemberItinerary(container, events, tournament, calendarStarts) {
   // Reuse the public schedule's tournament-timezone grouping, not its data feed.
   const days = groupPublicSchedule({ events: events.map(event => ({ ...event,
     startsAt: firstItineraryStart(event.tee_times, event.starts_at),
@@ -76,8 +86,8 @@ export function renderMemberItinerary(container, events, tournament) {
     panel.setAttribute('aria-labelledby', tab.id);
     panel.tabIndex = 0;
     const cards = node('div', 'match-list');
-    cards.append(...items.map(({ data }) => eventCard(data)));
-    panel.append(cards);
+    cards.append(...items.map(({ data }) => eventCard(data, tournament, calendarStarts)));
+    panel.append(dayTools(date), cards);
     return panel;
   });
 

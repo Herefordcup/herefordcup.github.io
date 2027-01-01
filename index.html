@@ -7,8 +7,8 @@
   <meta name="description" content="The official home of the Hereford Cup — an annual Ryder Cup-style golf tradition.">
   <title>Hereford Cup</title>
   <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="cup-home.css?v=cup-polish-1">
-  <link rel="stylesheet" href="itinerary-tee-times.css?v=itinerary-tee-times-1">
+  <link rel="stylesheet" href="cup-home.css?v=itinerary-tools-1">
+  <link rel="stylesheet" href="itinerary-tee-times.css?v=itinerary-tools-1">
   <link rel="stylesheet" href="player-access.css?v=pinehurst-weekend-1">
 </head>
 <body id="top">
@@ -59,6 +59,9 @@
    </div>
    <div id="nextTee" hidden>
     <p class="eyebrow overline"></p>
+    <div id="nextActivity" hidden>
+      <span>Up next</span> <strong></strong> <time></time>
+    </div>
     <h1 id="course"></h1>
     <div class="teetime"><svg class="ic" aria-hidden="true"><use href="#flag"/></svg><span id="nextLabel"></span><strong id="nextWindow"></strong></div>
     <div class="actions"><a class="primary" href="#itinerary" id="showToday">Today’s itinerary <svg class="ic down" aria-hidden="true"><use href="#arrow"/></svg></a><span class="nudge" id="courseNote"></span></div>
@@ -88,7 +91,7 @@
 </section>
 <div class="wrap lower">
  <section id="itinerary" aria-labelledby="itTitle"><div id="matches">
-   <div class="sectionHead"><h2 id="itTitle">Trip itinerary</h2><span class="zone"><svg class="ic" aria-hidden="true"><use href="#clock"/></svg>Eastern time</span></div>
+   <div class="sectionHead"><h2 id="itTitle">Trip itinerary</h2></div>
    <div class="days session-tabs" id="sessionTabs" role="tablist" aria-label="Tournament days"></div>
    <div id="matchList" role="tabpanel" tabindex="0"></div>
 <p id="pairingNotice" hidden>Pairings will appear after they are published.</p></div>
@@ -117,6 +120,6 @@
  </div>
 </dialog>
 <dialog id="signInPanel" aria-labelledby="authTitle"></dialog>
-<script type="module" src="src/app.js?v=cup-polish-1"></script>
+<script type="module" src="src/app.js?v=itinerary-tools-1"></script>
 </body>
 </html>
