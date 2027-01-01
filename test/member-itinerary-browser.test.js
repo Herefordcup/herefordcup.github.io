@@ -315,13 +315,15 @@ test('member itinerary keeps tee times, sharing and directions without calendar 
 test('member tee windows stay readable with just Directions on short phones and desktop', async t => {
   const rows = [{...events[2], title:'Pinehurst No. 2', starts_at:'2027-03-20T14:12:00Z', ends_at:'2027-03-20T14:48:00Z'}];
   const p = await openHome(t, {rows, edition:{...tournament, name:'Hereford Cup 2027'}});
-  for (const width of [320, 390, 1366]) {
+  const widths = [320, 390, 1366];
+  const card = p.locator('#schedulePreview article');
+  const time = card.locator('.itinerary-time');
+  async function checkLayout(width, suffix = '') {
     await p.setViewportSize({width, height:568});
-    const card = p.locator('#schedulePreview article');
-    assert.equal(await card.locator('.itinerary-time').evaluate(el => {
+    assert.equal(await time.evaluate(el => {
       const line = parseFloat(getComputedStyle(el).lineHeight);
       return el.clientHeight <= line + 1 && el.scrollWidth <= el.clientWidth + 1;
-    }), true, `Keep 10:12–10:48 AM together at ${width}px`);
+    }), true, `Keep 10:12–10:48 AM together at ${width}px${suffix}`);
     assert.equal(await card.locator('.itinerary-details strong').evaluate(title => {
       const range = document.createRange();
       range.selectNodeContents(title);
@@ -334,4 +336,8 @@ test('member tee windows stay readable with just Directions on short phones and 
     assert.ok(controls.every(box => box.height >= 44 && box.right <= width));
     assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth <= innerWidth));
   }
+  for (const width of widths) await checkLayout(width);
+  // Simulate wider fallback glyphs even on systems with a narrow default font.
+  await time.evaluate(el => { el.style.letterSpacing = '0.12em'; });
+  for (const width of widths) await checkLayout(width, ' with extra letter spacing');
 });

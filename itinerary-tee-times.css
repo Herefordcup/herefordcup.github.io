@@ -64,10 +64,14 @@
 #schedulePreview .session-tabs { margin-bottom: 0; }
 #schedulePreview .day-tools { margin-bottom: 12px; border-bottom: none; }
 #schedulePreview .itinerary-details strong { text-wrap: balance; }
-#schedulePreview .itinerary-card:has(.event-directions) { grid-template-columns: 128px minmax(0, 1fr) auto; }
+#schedulePreview .itinerary-card:has(.event-directions) { grid-template-columns: minmax(128px, max-content) minmax(0, 1fr) auto; }
 @media (max-width: 800px) {
-  #schedulePreview .itinerary-card:has(.event-directions) { grid-template-columns: 108px minmax(0, 1fr); }
+  #schedulePreview .itinerary-card:has(.event-directions) { grid-template-columns: minmax(108px, max-content) minmax(0, 1fr); }
   #schedulePreview time.itinerary-time { font-size: 14px; letter-spacing: -.02em; }
+}
+@media (max-width: 350px) {
+  /* Leave room for the course name beside a wide tee window. */
+  #schedulePreview .itinerary-card:has(.event-directions) { padding-inline: 6px; column-gap: 6px; }
 }
 .itinerary-card .event-directions {
   grid-column: 1 / -1;
