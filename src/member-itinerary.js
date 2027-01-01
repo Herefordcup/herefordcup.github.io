@@ -1,5 +1,6 @@
 import { formatHomeDate, formatItineraryTime, groupPublicSchedule } from './home.js?v=itinerary-1';
 import { firstItineraryStart, teeTimeColumn } from './itinerary-tee-times.js?v=itinerary-tee-times-1';
+import { addDirections, dayTools } from './itinerary-tools.js?v=cup-day-links-1';
 import { itineraryDay, itineraryDayLabel } from './trip-clock.js?v=pinehurst-days-1';
 
 function node(tag, className, text) {
@@ -9,7 +10,7 @@ function node(tag, className, text) {
   return el;
 }
 
-function eventCard(event) {
+function eventCard(event, tournament) {
   const card = node('article', 'itinerary-card');
   const timed = event.time_precision !== 'tbd';
   const teeColumn = teeTimeColumn(event.title, event.tee_times);
@@ -29,6 +30,7 @@ function eventCard(event) {
 
   card.append(time, details, node('span', event.is_competitive ? 'event-badge competitive' : 'event-badge',
     event.is_competitive ? 'Cup event' : 'Itinerary'));
+  if (!event.status || event.status === 'scheduled') addDirections(card, event.title, tournament);
   return card;
 }
 
@@ -76,8 +78,8 @@ export function renderMemberItinerary(container, events, tournament) {
     panel.setAttribute('aria-labelledby', tab.id);
     panel.tabIndex = 0;
     const cards = node('div', 'match-list');
-    cards.append(...items.map(({ data }) => eventCard(data)));
-    panel.append(cards);
+    cards.append(...items.map(({ data }) => eventCard(data, tournament)));
+    panel.append(dayTools(date), cards);
     return panel;
   });
 

@@ -18,3 +18,70 @@
 }
 .grouped-time .tee-list li { font-size: .90625rem; line-height: 1.4; font-weight: 700; }
 .grouped-time .tee-list time { font: inherit; white-space: nowrap; }
+
+/* Shared by the public itinerary and signed-in Home. */
+.day-tools {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  border-bottom: 1px solid var(--line, #ddd9d1);
+}
+.day-tools .itinerary-zone, .trip-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  line-height: 1.25;
+}
+.day-tools .itinerary-zone { color: #595d60; }
+.day-tools svg, .trip-action svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.trip-action {
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #750014;
+  cursor: pointer;
+  font-weight: 700;
+  text-decoration: none;
+}
+.trip-action:hover { text-decoration: underline; text-underline-offset: 3px; }
+.trip-action:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.day-feedback:not(:empty) { width: 100%; padding: 2px 0 10px; font-size: 13px; text-align: right; }
+.day-feedback input { display: block; width: 100%; margin-top: 5px; font-size: 16px; min-height: 44px; }
+.day-feedback:empty { display: none; }
+
+#schedulePreview .session-tabs { margin-bottom: 0; }
+#schedulePreview .day-tools { margin-bottom: 12px; border-bottom: none; }
+#schedulePreview .itinerary-details strong { text-wrap: balance; }
+#schedulePreview .itinerary-card:has(.event-directions) { grid-template-columns: minmax(128px, max-content) minmax(0, 1fr) auto; }
+@media (max-width: 800px) {
+  #schedulePreview .itinerary-card:has(.event-directions) { grid-template-columns: minmax(108px, max-content) minmax(0, 1fr); }
+  #schedulePreview time.itinerary-time { font-size: 14px; letter-spacing: -.02em; }
+}
+@media (max-width: 350px) {
+  /* Leave room for the course name beside a wide tee window. */
+  #schedulePreview .itinerary-card:has(.event-directions) { padding-inline: 6px; column-gap: 6px; }
+}
+.itinerary-card .event-directions {
+  grid-column: 1 / -1;
+  justify-self: start;
+}
+.row.itinerary-card:has(.event-directions), #schedulePreview .itinerary-card:has(.event-directions) { row-gap: 3px; padding-bottom: 5px; }
+@media (min-width: 688px) {
+  .row.itinerary-card .event-directions { grid-column: 2 / -1; padding-left: clamp(15px, calc(1.6vw + 1px), 27px); }
+}
+@media (max-width: 430px) {
+  .day-tools .itinerary-zone, .trip-action { font-size: 12px; gap: 5px; }
+  .trip-action svg { width: 15px; height: 15px; }
+}

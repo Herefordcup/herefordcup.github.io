@@ -132,7 +132,6 @@ footer em,
 .teetime,
 .actions,
 .countdown,
-.zone,
 .teetime span,
 .nudge { display: flex; align-items: center; }
 .meta,
@@ -173,6 +172,26 @@ footer em,
 .teetime strong { font-weight: 800; }
 .day .actions { margin-top: 26px; gap: 20px; }
 .day .nudge { font-size: 14px; font-weight: 600; color: #484e4d; }
+#nextActivity {
+  margin-top: 18px;
+  width: fit-content;
+  max-width: 50%;
+  padding-bottom: 15px;
+  border-bottom: 1px solid var(--line);
+  font-size: clamp(16px, 1.45cqw, 21px);
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+#nextActivity span { display: block; color: var(--wine); font-size: 11px; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; margin-bottom: 4px; }
+#nextActivity strong { font-weight: 750; letter-spacing: -.02em; }
+#nextActivity time { display: inline-block; margin-left: .45em; font-size: .9em; font-weight: 650; font-variant-numeric: tabular-nums; }
+#nextActivity:not([hidden]) + #course { font-size: clamp(33px, 3.6cqw, 56px); margin: 14px 0 9px; }
+@container page (max-width: 687px) {
+  #nextActivity { max-width: 60%; margin-top: 14px; padding-bottom: 11px; }
+  #nextActivity time { display: block; margin: 3px 0 0; font-size: 14px; }
+  #nextActivity:not([hidden]) + #course { font-size: clamp(23px, 6.4cqw, 32px); margin-block: 10px 6px; }
+  #nextActivity:not([hidden]) + #course em { display: inline; margin-left: .075em; }
+}
 /* Both teams always share a row */
 #standings { background: #111515; color: #fff; position: relative; isolation: isolate; overflow: hidden; }
 .contours { position: absolute; z-index: -1; width: 100%; height: 100%; inset: 0; color: #fff; opacity: 0.075; pointer-events: none; }
@@ -274,8 +293,6 @@ footer em,
 #legacy { min-width: 0; }
 .sectionHead { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 25px; min-height: 44px; }
 .sectionHead h2 { font-size: clamp(29px, 2.8cqw, 43px); }
-.zone { font-size: 13px; color: var(--muted); gap: 6px; white-space: nowrap; }
-.zone .ic { width: 16px; }
 .quiet,
 #toTop { font-size: 14px; gap: 8px; min-height: 44px; font-weight: 720; color: var(--wine); }
 .quiet .ic,
@@ -733,7 +750,6 @@ footer em,
   .lower { padding: 28px 0 38px; gap: 30px; }
   .sectionHead { min-height: 38px; margin-bottom: 14px; }
   .sectionHead h2 { font-size: clamp(26px, 6.9cqw, 34px); }
-  .zone { font-size: 12px; gap: 5px; }
   .days { grid-template-columns: 1.24fr repeat(3, 1fr); }
   .days button { font-size: clamp(12px, 3.14cqw, 15px); gap: 5px; padding: 11px 0 13px; letter-spacing: -0.035em; }
   .days .day-label { font-size: clamp(9px, 2.1cqw, 10px); letter-spacing: 0.05em; font-weight: 750; }

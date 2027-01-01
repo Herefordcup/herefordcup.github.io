@@ -15,10 +15,9 @@ test('each entrypoint is versioned while unchanged scoring imports retain their 
     const featurePage = ['portal','admin'].includes(page);
 
     const usesTeeTimes = page === 'index' || page === 'portal';
-    const pageKey = !featurePage ? 'cup-polish-1' : page === 'portal' ? 'pinehurst-days-1' : dataKey;
-    const teeTimeKey = 'itinerary-tee-times-1';
+    const pageKey = usesTeeTimes ? 'cup-day-links-1' : page === 'past-trips' ? 'cup-polish-1' : dataKey;
     assert.ok(html.includes(`src="src/${entry}.js?v=${pageKey}"`), `${page} loads this release's entrypoint`);
-    if (usesTeeTimes) assert.ok(html.includes(`href="itinerary-tee-times.css?v=${teeTimeKey}"`), 'both itinerary pages load the compact time styles');
+    if (usesTeeTimes) assert.ok(html.includes('href="itinerary-tee-times.css?v=cup-day-links-2"'), 'both itinerary pages load the flexible tee-time columns');
     if (page === 'portal') assert.ok(js.includes(`from './member-itinerary.js?v=${pageKey}'`), 'Portal loads the grouped itinerary module');
     if (featurePage) {
       assert.ok(js.includes(`from './competition-hub.js?v=${draftKey}'`));

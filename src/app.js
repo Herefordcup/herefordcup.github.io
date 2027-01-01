@@ -3,7 +3,8 @@ import { formatHomeDate, formatHomeDateRange, formatItineraryTime, formatPublicP
 import { teeTimeColumn, firstItineraryStart } from './itinerary-tee-times.js?v=itinerary-tee-times-1';
 import { loadLegacyArchive, loadPublicTournamentPreview } from './supabase.js?v=pinehurst-weekend-1';
 import { renderLegacyWinners } from './legacy.js?v=cup-polish-1';
-import { firstCompetition, renderInvitation, tick } from './invitation.js?v=cup-polish-1';
+import { firstCompetition, renderInvitation, tick } from './invitation.js?v=cup-day-links-1';
+import { addDirections, dayTools } from './itinerary-tools.js?v=cup-day-links-1';
 import { itineraryDayLabel } from './trip-clock.js?v=pinehurst-days-1';
 
 const previewStatus = document.querySelector('#previewStatus');
@@ -117,6 +118,7 @@ function itineraryCard(event, upcoming) {
   svg.append(use);
   icon.append(svg);
   card.append(column, details, icon);
+  addDirections(card, event.title, feed.tournament);
   return card;
 }
 
@@ -144,13 +146,28 @@ function renderActiveDay() {
     return;
   }
   let matchIndex = 0;
-  matchList.replaceChildren(...group.items.map(item => {
+  matchList.replaceChildren(dayTools(group.date), ...group.items.map(item => {
     if (item.kind === 'event') return itineraryCard(item.data, isToday && clockState.next?.event === item.data);
     return matchCard(item.data, matchIndex++);
   }));
 }
 
-function chooseDay(date) {
+// Only select a day that the server actually published. Undated links follow
+// the current Eastern day, including after midnight on an open page.
+function dayFromAddress() {
+  const dates = new URLSearchParams(location.search).getAll('day');
+  return dates.length === 1 && scheduleGroups.some(group => group.date === dates[0]) ? dates[0] : null;
+}
+
+function chooseDay(date, remember = true) {
+  if (remember) {
+    const url = new URL(location.href);
+    if (date) url.searchParams.set('day', date);
+    else url.searchParams.delete('day');
+    url.hash = 'itinerary';
+    // A restricted browser may disable history updates. Tabs must still work.
+    try { history.replaceState(history.state, '', url); } catch { /* The Share control still builds a clean link. */ }
+  }
   selection = date;
   activeDate = selection ?? clockState.day;
   renderActiveDay();
@@ -189,6 +206,9 @@ sessionTabs.addEventListener('keydown', event => {
   tabs[next].focus();
 });
 document.querySelector('#showToday').addEventListener('click', () => chooseDay(null));
+window.addEventListener('popstate', () => {
+  if (feed) chooseDay(dayFromAddress(), false);
+});
 const scoreToggle = document.querySelector('#scoreToggle');
 scoreToggle.addEventListener('click', () => {
   const details = document.querySelector('#scoreDetail');
@@ -329,6 +349,7 @@ async function startPublicPreview() {
       const events = (preview.events ?? []).map(event => ({...event, startsAt:firstItineraryStart(event.teeTimes, event.startsAt)}));
       scheduleGroups = groupPublicSchedule({events, matches:preview.matches});
     }
+    if (!previous) selection = dayFromAddress();
     feed = preview;
     updateSchedule(Date.now(), changed);
     renderTotals(preview.totals);

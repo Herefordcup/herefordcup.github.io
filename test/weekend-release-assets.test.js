@@ -10,7 +10,7 @@ const draftKey='draft-handoff-1';
 test('approved weekend controls cannot be served through a stale Admin or Portal import chain',async()=>{
   const [admin,portal,hub,adminJs,portalJs]=await Promise.all(['admin.html','portal.html','src/competition-hub.js','src/admin.js','src/portal.js'].map(source));
   for(const [html,file] of [[admin,'admin'],[portal,'portal']]){
-    const entryKey = file === 'portal' ? 'pinehurst-days-1' : 'pinehurst-weekend-1';
+    const entryKey = file === 'portal' ? 'cup-day-links-1' : 'pinehurst-weekend-1';
     assert.ok(html.includes(`src="src/${file}.js?v=${entryKey}"`),`${file} entrypoint`);
     assert.ok(html.includes(`href="draft-board.css?v=${key}"`),`${file} draft board`);
   }

@@ -39,6 +39,15 @@ export function renderInvitation(tournament, groups, now) {
   document.body.classList.toggle('day', Boolean(today));
   byId('intro').hidden = Boolean(today);
   byId('nextTee').hidden = !today;
+  // `next` includes every timed activity; `tee` may be a later golf start.
+  const earlier = today && state.tee && state.next?.event !== state.tee.event ? state.next : null;
+  const activity = byId('nextActivity');
+  activity.hidden = !earlier;
+  set(activity.querySelector('strong'), earlier?.event.title ?? '');
+  const activityTime = activity.querySelector('time');
+  set(activityTime, earlier ? `${earlier.time} ET` : '');
+  if (earlier) activityTime.dateTime = new Date(earlier.start).toISOString();
+  else activityTime.removeAttribute('datetime');
   countdownTarget = state?.countdown ? state.first : null;
   caption.hidden = !destination || !countdownTarget;
   if (!caption.hidden) {

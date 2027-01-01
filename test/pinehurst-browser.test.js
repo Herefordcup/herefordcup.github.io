@@ -591,3 +591,116 @@ test('concurrent first public reads share a single SDK client with sign-in', asy
     [1, true]
   );
 });
+
+test('game day puts an earlier activity ahead of the tee window and clears it once the activity passes', async t => {
+  const p = await open(t, { width: 320, now: '2027-03-20T14:47:00Z' });
+  const hero = p.locator('#nextTee'), activity = hero.locator('#nextActivity');
+  await expect(hero.locator('#course')).toHaveText('Pinehurst No. 2');
+  await expect(activity).toBeHidden();
+  await p.clock.fastForward(120_000);
+  await expect(activity).toBeVisible({ timeout: 1500 });
+  await expect(activity).toContainText(/Up next.*Long drive competition.*3:30 PM ET/s);
+  await expect(hero.locator('#nextLabel')).toHaveText('Next tee window');
+  await expect(hero.locator('#course')).toHaveText('The Cradle');
+  await expect(hero.locator('#nextWindow')).toHaveText('5:20–6:00 PM ET');
+  await expect(p.locator('.row[data-upcoming=true]')).toContainText('Long drive competition');
+  assert.equal(await hero.evaluate(el => el.scrollWidth <= el.clientWidth + 1), true);
+  await p.clock.fastForward(5 * 60 * 60 * 1000);
+  await expect(activity).toBeHidden();
+  await expect(hero).not.toContainText('Long drive competition');
+  await expect(hero.locator('#course')).toHaveText('The Cradle');
+});
+
+test('a shared date wins over today and survives a Friday link, reload and read refresh without changing the clock', async t => {
+  const p = await open(t, { path: 'index.html?day=2027-03-19#itinerary' });
+  const active = p.locator('#sessionTabs [aria-selected=true]');
+  await expect(active).toHaveAttribute('data-date', '2027-03-19', { timeout: 1200 });
+  await expect(p.locator('#course')).toHaveText('Pinehurst No. 2');
+  await expect(p.locator('#matchList')).toContainText('Pinehurst No. 3');
+  await p.clock.fastForward(61_000);
+  await expect(active).toHaveAttribute('data-date', '2027-03-19');
+  await active.press('End');
+  assert.equal(new URL(p.url()).search, '?day=2027-03-21');
+  assert.equal(new URL(p.url()).hash, '#itinerary');
+  await p.reload();
+  await expect(active).toHaveAttribute('data-date', '2027-03-21');
+  await p.locator('#showToday').click();
+  await expect(active).toHaveAttribute('data-date', '2027-03-20');
+  assert.equal(new URL(p.url()).search, '');
+  for (const param of ['2027-03-30', '2027-03-19&day=2027-03-21', 'Friday']) {
+    await p.goto(`${origin}/index.html?day=${param}#matches`);
+    await expect(active).toHaveAttribute('data-date', '2027-03-20');
+  }
+});
+
+test('Share day sends a clean public Friday URL, respects cancel and offers copy even without a share sheet', async t => {
+  const p = await open(t, { path: 'index.html?unrelated=discard#matches', width: 320 });
+  await p.evaluate(() => {
+    window.shared = [];
+    window.copied = [];
+    Object.defineProperty(navigator, 'share', { configurable:true, value: async data => { shared.push(data); } });
+    Object.defineProperty(navigator, 'clipboard', { configurable:true, value:{ writeText:async url => { copied.push(url); } } });
+  });
+  await p.getByRole('tab', { name:/Fri/ }).click();
+  const share = p.getByRole('button', { name:/Share Friday/ });
+  await expect(share).toBeVisible({timeout:1200});
+  const url = 'https://herefordcup.github.io/?day=2027-03-19#itinerary';
+  await share.click();
+  assert.deepEqual(await p.evaluate(() => shared), [{title:'Hereford Cup · Friday, March 19', url}]);
+  await p.evaluate(() => { Object.defineProperty(navigator, 'share', { value: async () => { throw new DOMException('Cancelled','AbortError'); } }); });
+  await share.click();
+  assert.deepEqual(await p.evaluate(() => copied), []);
+  await p.evaluate(() => { Object.defineProperty(navigator, 'share', { value: undefined }); });
+  await share.click();
+  assert.deepEqual(await p.evaluate(() => copied), [url]);
+  await expect(p.getByRole('status').filter({hasText:'Friday link copied'})).toBeVisible();
+  await p.evaluate(() => { navigator.clipboard.writeText = async () => { throw Error('Clipboard unavailable'); }; });
+  await share.click();
+  await expect(p.getByRole('textbox',{ name:'Public itinerary link' })).toHaveValue(url);
+  await p.getByRole('tab', { name:/Thu/ }).click();
+  await expect(p.getByRole('textbox',{ name:'Public itinerary link' })).toHaveCount(0);
+  await expect(p.getByRole('button', { name:/Share Thursday/ })).toBeVisible();
+});
+
+test('Directions uses the right arrival point, including separate Matchbox parking and Sandmines, never a guessed venue', async t => {
+  const p = await open(t, {width:320, init:`state.feed.events.push(
+    {title:'Tobacco Road',startsAt:'2027-03-18T18:12:00Z',eventType:'golf'},
+    {title:'Dinner at The Deuce',startsAt:'2027-03-19T00:00:00Z',eventType:'meal'},
+    {title:'Dinner',publicDetails:'Venue TBD.',startsAt:'2027-03-19T23:00:00Z',eventType:'meal'},
+    {title:'Dinner at Pinehurst Brewing Company',startsAt:'2027-03-21T00:00:00Z',eventType:'meal'});` });
+  const guide = p.locator('#itinerary');
+  const check = async (day, destinations) => {
+    await p.locator(`#date-2027-03-${day}`).click();
+    const links = guide.getByRole('link',{ name:/Directions/ });
+    await expect(links).toHaveCount(destinations.length,{timeout:1500});
+    for (const [index, destination] of destinations.entries()) {
+      const a = links.nth(index), url = new URL(await a.getAttribute('href'));
+      assert.equal(url.origin + url.pathname,'https://www.google.com/maps/dir/');
+      assert.deepEqual([...url.searchParams], [['api','1'], ['destination',destination]]);
+      await expect(a).toHaveAttribute('rel', /noreferrer/);
+      assert.ok((await a.boundingBox()).height >= 44);
+    }
+  };
+  const clubhouse = '1 Carolina Vista Drive, Pinehurst, NC 28374';
+  await check('18', ['1259 Rocky Fork Church Road, Sanford, NC 27332', '442 Tobacco Road, Sanford, NC 27332', clubhouse]);
+  await check('19', [clubhouse]);
+  await check('20', [clubhouse,clubhouse,'300 Magnolia Road, Pinehurst, NC 28374']);
+  await check('21', ['1075 Sandmines Crossing, Aberdeen, NC 28315']);
+  await p.evaluate(() => { state.feed.tournament.name = 'Another trip'; dispatchEvent(new Event('online')); });
+  await expect(guide.getByRole('link',{ name:/Directions/ })).toHaveCount(0);
+});
+
+test('public itinerary offers day sharing and venue directions without calendar actions', async t => {
+  const page = await open(t, { width: 320, init: `
+    state.feed.events[0].teeTimes = ['2027-03-18T15:52:00Z','2027-03-18T20:32:00Z'];` });
+  const schedule = page.locator('#itinerary');
+  for (const day of ['Thursday', 'Friday', 'Saturday', 'Sunday']) {
+    await schedule.getByRole('tab', { name: new RegExp(day.slice(0, 3)) }).click();
+    await expect(schedule.getByRole('button', { name: `Share ${day}’s public itinerary` })).toBeVisible();
+    await expect(schedule.getByRole('link', { name: /Directions/ }).first()).toBeVisible();
+    await expect(schedule.locator('.itinerary-card button, [download], [href*="calendar.google.com"], dialog')).toHaveCount(0, { timeout: 1200 });
+    if (day === 'Thursday') await expect(schedule.locator('.tee-list time')).toHaveText(['11:52 AM', '4:32 PM']);
+    if (day === 'Saturday') await expect(schedule.locator('.itinerary-card').filter({hasText:'Long drive competition'}).locator('a, button')).toHaveCount(0);
+  }
+  assert.equal(await page.evaluate(() => performance.getEntriesByType('resource').some(r => r.name.includes('itinerary-calendar.js'))), false);
+});

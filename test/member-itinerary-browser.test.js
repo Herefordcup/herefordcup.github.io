@@ -264,3 +264,80 @@ for (const membership of ['signed-out', 'pending']) {
     await expect(page.locator('#schedulePreview')).toBeEmpty();
   });
 }
+
+test('a signed-in golfer shares only the chosen public day, never portal details or notes', async t => {
+  const page = await openHome(t, { width: 320, edition: { ...tournament, name:'Hereford Cup 2027' } });
+  await page.evaluate(() => {
+    history.replaceState(null, '', 'portal.html?view=home#my-account');
+    Object.defineProperty(navigator, 'share', { value:async payload => {window.shared=payload;} });
+  });
+  const panel = page.getByRole('tabpanel');
+  await expect(panel).toContainText('Meet the group at the clubhouse.');
+  await expect(panel.getByRole('button', { name:/Share Thursday/ })).toBeVisible({ timeout:1200 });
+  await panel.getByRole('button', { name:/Share Thursday/ }).click();
+  assert.deepEqual(await page.evaluate(()=>window.shared), {
+    title:'Hereford Cup · Thursday, March 18', url:'https://herefordcup.github.io/?day=2027-03-18#itinerary',
+  });
+  await page.getByRole('tab', { name:/Fri/ }).click();
+  await panel.getByRole('button',{ name:/Share Friday/ }).click();
+  assert.equal(await page.evaluate(()=>window.shared.url), 'https://herefordcup.github.io/?day=2027-03-19#itinerary');
+  assert.equal(page.url(), `${origin}/portal.html?view=home#my-account`);
+});
+
+test('member directions use the same public entrances and never send member notes or a guessed location', async t => {
+  const page = await openHome(t, { width: 320, edition:{ ...tournament, name:'Hereford Cup 2027' } });
+  const panel = page.getByRole('tabpanel');
+  const directions = panel.getByRole('link',{ name:/Directions/ });
+  await expect(directions).toHaveCount(2,{timeout:1200});
+  const target = async i => new URL(await directions.nth(i).getAttribute('href'));
+  assert.equal((await target(0)).searchParams.get('destination'),'442 Tobacco Road, Sanford, NC 27332');
+  assert.equal((await target(1)).searchParams.get('destination'),'1 Carolina Vista Drive, Pinehurst, NC 28374');
+  assert.doesNotMatch(decodeURIComponent((await target(0)).href), /player|group|meet|session|portal/i);
+  await page.getByRole('tab',{name:/Sun/}).click();
+  await expect(directions).toHaveCount(0);
+});
+
+test('member itinerary keeps tee times, sharing and directions without calendar actions', async t => {
+  const rows = [...events, { ...events[3], title: 'The Matchbox', time_precision: 'exact',
+    tee_times: ['2027-03-18T15:52:00Z', '2027-03-18T20:32:00Z'] }];
+  const page = await openHome(t, {width: 320, rows, edition: {...tournament, name: 'Hereford Cup 2027'}});
+  const guide = page.locator('#schedulePreview');
+  await expect(guide.getByRole('button', {name: /Share Thursday/})).toBeVisible();
+  await expect(guide.getByRole('link', {name: /Directions to The Matchbox/})).toBeVisible();
+  await expect(guide.locator('.tee-list time')).toHaveText(['11:52 AM', '4:32 PM']);
+  // Include the hidden days as well as the visible Thursday panel.
+  await expect(guide.locator('article button, [download], [href*="calendar.google.com"], dialog')).toHaveCount(0, { timeout: 1200 });
+  await guide.getByRole('tab', { name:/Sun/ }).click();
+  await expect(guide.getByText('Around 1:30 PM', {exact:true})).toBeVisible();
+  await expect(guide.getByRole('tabpanel').locator('article a')).toHaveCount(0);
+});
+
+test('member tee windows stay readable with just Directions on short phones and desktop', async t => {
+  const rows = [{...events[2], title:'Pinehurst No. 2', starts_at:'2027-03-20T14:12:00Z', ends_at:'2027-03-20T14:48:00Z'}];
+  const p = await openHome(t, {rows, edition:{...tournament, name:'Hereford Cup 2027'}});
+  const widths = [320, 390, 1366];
+  const card = p.locator('#schedulePreview article');
+  const time = card.locator('.itinerary-time');
+  async function checkLayout(width, suffix = '') {
+    await p.setViewportSize({width, height:568});
+    assert.equal(await time.evaluate(el => {
+      const line = parseFloat(getComputedStyle(el).lineHeight);
+      return el.clientHeight <= line + 1 && el.scrollWidth <= el.clientWidth + 1;
+    }), true, `Keep 10:12–10:48 AM together at ${width}px${suffix}`);
+    assert.equal(await card.locator('.itinerary-details strong').evaluate(title => {
+      const range = document.createRange();
+      range.selectNodeContents(title);
+      range.setStart(title.firstChild, title.textContent.indexOf('No.'));
+      return range.getClientRects().length;
+    }), 1, 'Keep the course number with No.');
+    const controls = await card.locator('.trip-action').evaluateAll(els => els.map(el=>el.getBoundingClientRect().toJSON()));
+    assert.equal(controls.length, 1);
+    await expect(card.getByRole('link', { name: /Directions to Pinehurst No\. 2/ })).toBeVisible();
+    assert.ok(controls.every(box => box.height >= 44 && box.right <= width));
+    assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth <= innerWidth));
+  }
+  for (const width of widths) await checkLayout(width);
+  // Simulate wider fallback glyphs even on systems with a narrow default font.
+  await time.evaluate(el => { el.style.letterSpacing = '0.12em'; });
+  for (const width of widths) await checkLayout(width, ' with extra letter spacing');
+});
