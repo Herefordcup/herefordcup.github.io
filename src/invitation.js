@@ -1,4 +1,4 @@
-import { countdownTo, tripClock } from './trip-clock.js?v=pinehurst-weekend-1';
+import { countdownTo, isPinehurst2027, tripClock } from './trip-clock.js?v=pinehurst-days-1';
 import { formatHomeDate, formatHomeDateRange, formatItineraryTime } from './home.js?v=itinerary-1';
 
 const byId = (id) => document.getElementById(id);
@@ -8,9 +8,6 @@ const set = (element, value) => {
   if (element.textContent !== value) element.textContent = value;
 };
 let countdownTarget = null;
-
-export const pinehurst = (tournament) =>
-  tournament?.editionYear === 2027 && tournament.name === 'Hereford Cup 2027';
 
 function headline(element, name, italic) {
   const words = italic ? `${name} ${italic}` : name;
@@ -31,7 +28,7 @@ export function tick(now) {
 
 export function renderInvitation(tournament, groups, now) {
   const state = tournament ? tripClock(tournament, groups, now) : null;
-  const destination = pinehurst(tournament);
+  const destination = isPinehurst2027(tournament);
   const today = state?.inTrip && state.day === state.today;
   document.body.classList.toggle('day', Boolean(today));
   byId('intro').hidden = Boolean(today);
