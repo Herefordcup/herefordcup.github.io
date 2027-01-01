@@ -20,7 +20,7 @@ test('hosted standings checks accept half-point and integer labels on the real p
     if (url.pathname === '/src/supabase.js') return route.fulfill({ contentType:'text/javascript', body:`
       export const loadLegacyArchive = async () => [];
       export const loadPublicTournamentPreview = () => fetch('/rest/v1/rpc/get_public_tournament_preview', {method:'POST'}).then(r => r.json());` });
-    if (!/^\/(index\.html|styles\.css|src\/[\w-]+\.js|assets\/icon\.svg)$/.test(url.pathname)) return route.abort();
+    if (!/^\/(index\.html|cup-home\.css|player-access\.css|itinerary-tee-times\.css|assets\/pinehurst\/[\w.-]+|src\/[\w-]+\.js|assets\/icon\.svg)$/.test(url.pathname)) return route.abort();
     return route.fulfill({ path:fileURLToPath(new URL(`..${url.pathname}`, import.meta.url)) });
   });
 

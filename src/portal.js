@@ -6,7 +6,7 @@ import { summarizeLeagueStats, summarizePlayerStats } from './stats.js';
 import { matchStrokeRule, playerMatchStrokes } from './match-results.js?v=cup-rules-2027-1';
 import { assertRoundAssignment, holeNumbersForRound, mergePersistedScores, unsavedScoreRows } from './round-entry.js?v=round-holes-1';
 import { commentaryForMatch, formatHomeDate, formatHomeDateRange, formatMatchupPlayers, orderHomeMatches } from './home.js?v=itinerary-1';
-import { renderMemberItinerary } from './member-itinerary.js?v=itinerary-tee-times-1';
+import { renderMemberItinerary } from './member-itinerary.js?v=pinehurst-weekend-1';
 import { installWeekendNext } from './weekend-next.js?v=cup-rosters-1';
 import { installCupTeamRosters } from './cup-team-rosters.js?v=cup-rosters-1';
 import { installCupMatchups } from './cup-matchups.js?v=draft-handoff-1';
@@ -24,7 +24,6 @@ import {
 } from './member.js?v=member-role-1';
 import { hasSupabaseConfig } from './config.js';
 import {
-  canSetNewPassword,
   completeMatchIfReady,
   correctHoleScore,
   correctTeamScoreEntry,
@@ -35,23 +34,17 @@ import {
   loadOwnTournamentMemberships,
   loadPlayerData,
   requestTournamentMembership,
-  requestPasswordReset,
   removeProfilePhoto,
   saveNotificationPreferences,
   saveProfile,
   saveRound,
   selectTexasScrambleCourseTee,
-  setNewPassword,
-  signInWithEmail,
-  signInWithGoogle,
   signOut,
-  signUpWithEmail,
   submitMatchHoleOutcome,
   submitTexasScrambleHole,
   uploadProfilePhoto,
-  validateAuthInput,
-  waitForPasswordRecovery,
-} from './supabase.js?v=email-notices-1';
+} from './supabase.js?v=pinehurst-weekend-1';
+import { connectPlayerAccess } from './player-access.js?v=pinehurst-weekend-1';
 
 const authView = document.querySelector('#authView');
 const accessPendingView = document.querySelector('#accessPendingView');
@@ -72,23 +65,7 @@ const teamScorecardRows = document.querySelector('#teamScorecardRows');
 const teeShotProgress = document.querySelector('#teeShotProgress');
 const holeOutcomeScorecard = document.querySelector('#holeOutcomeScorecard');
 const holeOutcomeRows = document.querySelector('#holeOutcomeRows');
-const authForm = document.querySelector('#emailAuthForm');
-const authMessage = document.querySelector('#authMessage');
-const displayNameField = document.querySelector('#displayNameField');
-const displayNameInput = document.querySelector('#displayName');
-const emailInput = document.querySelector('#emailAddress');
-const passwordInput = document.querySelector('#emailPassword');
-const forgotPasswordButton = document.querySelector('#forgotPassword');
-const authSubmitButton = document.querySelector('#emailAuthSubmit');
-const signInModeButton = document.querySelector('#authModeSignIn');
-const signUpModeButton = document.querySelector('#authModeSignUp');
-const authModeSelector = document.querySelector('#authModeSelector');
-const emailAddressField = document.querySelector('#emailAddressField');
-const authDivider = document.querySelector('#authDivider');
-const providerAccess = document.querySelector('#providerAccess');
-const authAccessNote = document.querySelector('#authAccessNote');
-const authTitle = document.querySelector('#authTitle');
-const authIntro = document.querySelector('#authIntro');
+
 const profileSetupDialog = document.querySelector('#profileSetupDialog');
 const profileSetupForm = document.querySelector('#profileSetupForm');
 const profileDisplayName = document.querySelector('#profileDisplayName');
@@ -107,8 +84,7 @@ let cupPlay;
 let selectedTee;
 let existingRound;
 let scoreIndexEdited = false;
-let authMode = 'signin';
-let recoveryVerified = false;
+
 let membershipRefreshPromise;
 let editableTournamentId = null;
 let holeEditor;
@@ -293,39 +269,6 @@ function applyWeekendMatch(fresh, keepDraft) {
     matchSelect.value = cardId;
     matchSelect.dispatchEvent(new Event('change'));
   }
-}
-
-function showAuthMessage(message, isError = false) {
-  authMessage.textContent = message;
-  authMessage.classList.toggle('is-error', isError);
-}
-
-function setAuthMode(mode) {
-  authMode = mode;
-  const isSignUp = mode === 'signup';
-  const isRecovery = mode === 'recovery';
-  if (!isRecovery) recoveryVerified = false;
-  authSubmitButton.disabled = isRecovery && !recoveryVerified;
-  displayNameField.hidden = !isSignUp;
-  displayNameInput.required = isSignUp;
-  emailAddressField.hidden = isRecovery;
-  emailInput.required = !isRecovery;
-  passwordInput.autocomplete = isSignUp || isRecovery ? 'new-password' : 'current-password';
-  forgotPasswordButton.hidden = isSignUp || isRecovery;
-  authSubmitButton.textContent = isRecovery ? 'Set new password' : isSignUp ? 'Create account' : 'Sign in';
-  authModeSelector.hidden = isRecovery;
-  authDivider.hidden = isRecovery;
-  providerAccess.hidden = isRecovery;
-  authAccessNote.hidden = isRecovery;
-  authTitle.innerHTML = isRecovery ? 'Set a new<br><em>password.</em>' : 'Your round.<br><em>Your team.</em>';
-  authIntro.textContent = isRecovery
-    ? 'Choose a new password with at least 8 characters.'
-    : 'Sign in or create an account to join your team, follow every match, and keep your scores in one place.';
-  signInModeButton.classList.toggle('is-active', !isSignUp);
-  signUpModeButton.classList.toggle('is-active', isSignUp);
-  signInModeButton.setAttribute('aria-selected', String(!isSignUp));
-  signUpModeButton.setAttribute('aria-selected', String(isSignUp));
-  showAuthMessage('');
 }
 
 function setSyncStatus(message, busy = false) {
@@ -871,7 +814,7 @@ function renderNotificationPreferences() {
 
 function renderMemberHome() {
   renderHomeSummary();
-  renderMemberItinerary(document.querySelector('#schedulePreview'), playerData.events);
+  renderMemberItinerary(document.querySelector('#schedulePreview'), playerData.events, playerData.tournament);
   renderLiveMatch();
   renderRecentResults();
   renderCup();
@@ -1830,81 +1773,8 @@ saveButton.addEventListener('click', trackScoreSave(async () => {
   }
 }));
 
-signInModeButton.addEventListener('click', () => setAuthMode('signin'));
-signUpModeButton.addEventListener('click', () => setAuthMode('signup'));
-
-authForm.addEventListener('submit', async event => {
-  event.preventDefault();
-  if (authMode === 'recovery' && !canSetNewPassword(authMode, recoveryVerified)) {
-    showAuthMessage('Verify the password reset link before choosing a new password.', true);
-    return;
-  }
-  const values = {
-    mode: authMode,
-    displayName: displayNameInput.value,
-    email: emailInput.value,
-    password: passwordInput.value,
-  };
-  const errors = validateAuthInput(values);
-  if (Object.keys(errors).length) {
-    showAuthMessage(Object.values(errors)[0], true);
-    return;
-  }
-  try {
-    authSubmitButton.disabled = true;
-    showAuthMessage(authMode === 'recovery'
-      ? 'Saving your new password…'
-      : authMode === 'signup' ? 'Creating your account…' : 'Signing in…');
-    if (authMode === 'recovery') {
-      await setNewPassword(values.password);
-      await signOut();
-      window.history.replaceState({}, '', new URL('portal.html', window.location.href).href);
-      passwordInput.value = '';
-      setAuthMode('signin');
-      showAuthMessage('Password updated. Sign in with your new password.');
-      return;
-    }
-    if (authMode === 'signup') {
-      const result = await signUpWithEmail(values);
-      if (!result.session) {
-        showAuthMessage('First, verify your email. Then return here and sign in. After you sign in, your membership request will be sent to an administrator for approval.');
-        return;
-      }
-    } else {
-      await signInWithEmail(values.email, values.password);
-    }
-    window.location.reload();
-  } catch (error) {
-    showAuthMessage(error.message, true);
-  } finally {
-    authSubmitButton.disabled = false;
-  }
-});
-
-forgotPasswordButton.addEventListener('click', async () => {
-  const errors = validateAuthInput({ mode: 'signin', email: emailInput.value, password: 'recovery' });
-  if (errors.email) {
-    showAuthMessage(errors.email, true);
-    return;
-  }
-  try {
-    await requestPasswordReset(emailInput.value);
-    showAuthMessage('Password reset instructions are on the way.');
-  } catch (error) {
-    showAuthMessage(error.message, true);
-  }
-});
-
-async function beginProviderSignIn(action) {
-  try {
-    showAuthMessage('Opening secure sign-in…');
-    await action();
-  } catch (error) {
-    showAuthMessage(error.message, true);
-  }
-}
-
-document.querySelector('#googleSignIn').addEventListener('click', () => beginProviderSignIn(signInWithGoogle));
+const access = connectPlayerAccess(authView, () => window.location.reload());
+authView.querySelector('.access-close').addEventListener('click', () => location.assign('index.html'));
 document.querySelector('#signOutButton').addEventListener('click', async () => { await signOut(); window.location.reload(); });
 document.querySelector('#profileSetupButton').addEventListener('click', openProfileSetup);
 document.querySelector('#profileSetupClose').addEventListener('click', closeProfileSetup);
@@ -2047,18 +1917,7 @@ async function start() {
       authView.hidden = false;
       accessPendingView.hidden = true;
       dashboardView.hidden = true;
-      setAuthMode('recovery');
-      recoveryVerified = false;
-      authSubmitButton.disabled = true;
-      showAuthMessage('Verifying your password reset link…');
-      session = await waitForPasswordRecovery();
-      if (!session) {
-        showAuthMessage('This password reset link is invalid or has expired. Request a new link.', true);
-      } else {
-        recoveryVerified = true;
-        authSubmitButton.disabled = false;
-        showAuthMessage('Reset link verified. Choose your new password.');
-      }
+      session = await access.recover();
       return;
     }
     session = await getCurrentSession();

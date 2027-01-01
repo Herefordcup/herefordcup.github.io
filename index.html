@@ -7,86 +7,105 @@
   <meta name="description" content="The official home of the Hereford Cup — an annual Ryder Cup-style golf tradition.">
   <title>Hereford Cup</title>
   <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="styles.css?v=home-standings-1">
+  <link rel="stylesheet" href="cup-home.css?v=pinehurst-weekend-1">
   <link rel="stylesheet" href="itinerary-tee-times.css?v=itinerary-tee-times-1">
+  <link rel="stylesheet" href="player-access.css?v=pinehurst-weekend-1">
 </head>
-<body>
-  <div class="top-rule"></div>
-  <header class="site-header">
-    <a class="brand" href="#top" aria-label="Hereford Cup home">
-      <span class="brand-mark" aria-hidden="true">HC</span>
-      <span><strong>HEREFORD CUP</strong><small>Annual Match Play</small></span>
-    </a>
-    <nav aria-label="Main navigation">
-      <a href="#leaderboard">Leaderboard</a>
-      <a href="#itinerary">Itinerary</a>
-      <a href="#legacy">Legacy</a>
-      <a href="portal.html">Player Login</a>
-    </nav>
-  </header>
-
-  <main id="top">
-    <section class="hero" aria-labelledby="hero-title">
-      <div class="hero-copy">
-        <p class="eyebrow">TRADITION · TEAM · MATCH PLAY</p>
-        <h1 id="hero-title">The cup is<br><em>earned together.</em></h1>
-        <p class="hero-intro">One annual trip. Two teams. Three days of Ryder Cup-style golf and a lifetime of bragging rights.</p>
-        <div class="hero-actions">
-          <a class="button button-primary" href="portal.html">Player sign in</a>
-          <a class="button button-quiet" href="#itinerary">View trip itinerary</a>
-        </div>
+<body id="top">
+<svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" style="position:absolute" aria-hidden="true">
+<defs>
+<symbol id="account" viewBox="0 0 24 24"><circle cx="12" cy="7.5" r="4"/><path d="M4.8 21v-1.2a7.2 5.6 0 0 1 14.4 0V21Z"/></symbol>
+<symbol id="arrow" viewBox="0 0 24 24"><path d="M3 12h17m-7-7 7 7-7 7"/></symbol>
+<symbol id="next" viewBox="0 0 24 24"><path d="m9 5.7 6.3 6.3L9 18.3"/></symbol>
+<symbol id="calendar" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7.5 2v6m9-6v6M3 10.5h18m-13 5h1.4m4.4 0H15"/></symbol>
+<symbol id="pin" viewBox="0 0 24 24"><path d="M20 10c0 5.9-8 12-8 12S4 15.9 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.7"/></symbol>
+<symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.3"/><path d="M12 6.6v5.8l4.2 2.2"/></symbol>
+<symbol id="flag" viewBox="0 0 24 24"><path d="M8 19V2l12 4.2L8 10.5m-4 6C2.9 17 2 17.6 2 18.4 2 20.5 6.6 22 12 22s10-1.5 10-3.6c0-1.8-4.2-3.2-9.2-3.4"/></symbol>
+<symbol id="dinner" viewBox="0 0 24 24"><path d="M4 2v6c0 4 6 4 6 0V2M7 2v20m12 0V2c-3 1.4-4.5 5.9-4.5 10.5H19"/></symbol>
+<symbol id="travel" viewBox="0 0 24 24"><path d="M9 11 2 7l1.4-1.5L13 7l4.4-4c1.6-1.6 4-1.5 4.4-.3.5 1.5-1.1 3.4-2.4 4.5l-3.9 3.6 1.9 9.7-1.8 1.5-4.5-7.8-5.3 4.4-3.5-.8 2.1-2.6Z"/></symbol>
+<symbol id="cup" viewBox="0 0 72 80"><g fill="none" stroke="currentColor" stroke-width="2.25" stroke-linejoin="round" stroke-linecap="round"><path d="M18 17C8 8 1 14 5 25S15 41 26 41M54 17c10-9 17-3 13 8S57 41 46 41M15 20C11 15 8 18 10 24s7 10 10 10m37-14c4-5 7-2 5 4s-7 10-10 10"/><path d="M16 9c0 19 3 30 13 37l4 3v5h6v-5l4-3c10-7 13-18 13-37M14 6h44v5H14zM21 16c.5 12 4 20 8 23M30 54h12v4H30zM33 59c-1 4-4 7-9 8h24c-5-1-8-4-9-8M23 67h26v5H23zM20 72h32v4H20z"/><path d="M32 22v11m8-11v11m-8-5.5h8" stroke-width="2.8"/></g></symbol>
+<symbol id="crest" viewBox="0 0 46 54"><path d="M1 1h44v39L23 53 1 40Z" fill="#750014"/><path d="M4.5 4.5h37V38L23 49 4.5 38Z" fill="none" stroke="#fff" stroke-opacity=".65" stroke-width=".9"/><path d="M16 12h4.5v7h5v-7H30v19h-4.5v-7.6h-5V31H16Zm.3 23h13.4v1.6H16.3z" fill="#fff"/></symbol>
+</defs>
+</svg>
+<div id="site">
+<div class="teamrule"></div>
+<header class="masthead">
+ <div class="wrap headwrap">
+  <a class="brand" href="#top" aria-label="Hereford Cup home"><span class="hc">HC</span><span class="brandtype">Hereford Cup<small>Annual Match Play</small></span></a>
+  <nav aria-label="Main navigation">
+   <a href="#standings">Standings</a><a href="#itinerary">Itinerary</a><a href="past-trips.html" data-past>Past Trips</a>
+  </nav>
+  <a class="playerbutton" href="portal.html" data-player><svg class="ic" aria-hidden="true"><use href="#account"/></svg><span>Player sign in</span></a>
+ </div>
+</header>
+<main>
+<section id="hero" class="hero" aria-label="Hereford Cup">
+  <img id="heroScene" class="scene" width="2100" height="1064" alt="Illustrated Carolina pines, sand bunkers and a cardinal Hereford flag on the green at sunrise" fetchpriority="high" src="assets/pinehurst/sandhills.webp" srcset="assets/pinehurst/sandhills-small.webp 960w, assets/pinehurst/sandhills.webp 2100w" sizes="(max-width: 687px) 100vw, 71vw">
+  <div class="wrap herowrap">
+   <div id="intro">
+     <p class="eyebrow overline" id="editionLabel">Annual match play</p>
+     <h1 id="heroTitle">Hereford <em>Cup</em></h1>
+     <div class="meta" hidden><span><svg class="ic" aria-hidden="true"><use href="#calendar"/></svg><span id="tripRange"></span></span><span><svg class="ic" aria-hidden="true"><use href="#pin"/></svg><span id="tripRegion"></span></span></div>
+     <div class="actions">
+      <a class="primary" href="#itinerary" aria-label="View trip itinerary">View itinerary <svg class="ic down" aria-hidden="true"><use href="#arrow"/></svg></a>
+      <div class="countdown" hidden role="timer" aria-label="Time until the first tee">
+       <span><b id="cd0">00</b>Days</span><span><b id="cd1">00</b>Hrs</span><span><b id="cd2">00</b>Min</span><span><b id="cd3">00</b>Sec</span>
       </div>
-      <div class="cup-art" aria-label="Hereford Cup shield">
-        <div class="year">EST. 2023</div>
-        <div class="shield"><span>H</span><i></i><b>CUP</b></div>
-        <p>HEREFORD</p>
-      </div>
-    </section>
-
-    <section class="score-section" id="leaderboard" aria-labelledby="score-title">
-      <div class="section-heading">
-        <div><p class="eyebrow">TOURNAMENT PREVIEW</p><h2 id="score-title">The race for the Cup</h2></div>
-        <p class="preview-status" id="previewStatus" role="status">Loading official tournament preview…</p>
-      </div>
-      <div class="scoreboard">
-        <div class="team team-cardinal">
-          <span class="team-code">B</span>
-          <div><p>TEAM</p><h3>Blue</h3></div>
-          <strong id="cardinalTotal">—</strong>
-        </div>
-        <div class="team team-silver">
-          <strong id="silverTotal">—</strong>
-          <div><p>TEAM</p><h3>White</h3></div>
-          <span class="team-code">W</span>
-        </div>
-      </div>
-      <div class="progress" aria-label="Team points progress"><i id="scoreProgress"></i></div>
-      <p class="tournament-meta" id="tournamentMeta"></p>
-    </section>
-
-    <section id="itinerary" aria-labelledby="matches-title">
-      <div class="matches-section" id="matches">
-        <div class="section-heading">
-          <div><p class="eyebrow">MATCHES &amp; ACTIVITIES</p><h2 id="matches-title">Trip itinerary</h2></div>
-        </div>
-        <div class="session-tabs" id="sessionTabs" role="tablist" aria-label="Tournament days"></div>
-        <div class="match-list" id="matchList" aria-live="polite">
-          <p class="preview-message">Loading official tournament preview…</p>
-        </div>
-        <p class="pairing-notice" id="pairingNotice" hidden>Pairings will appear after they are published.</p>
-      </div>
-    </section>
-
-    <section class="legacy legacy-summary" id="legacy" aria-labelledby="legacy-title">
-      <div class="legacy-copy">
-        <div><p class="eyebrow">ESTABLISHED 2023</p><h2 id="legacy-title">Hereford Cup champions.</h2></div>
-        <p>The names that earned their place in Cup history.</p>
-      </div>
-      <div class="legacy-winners" id="legacyWinners" aria-live="polite"></div>
-    </section>
-  </main>
-
-  <footer><span>HEREFORD CUP</span><p>Annual Ryder Cup-style golf tradition</p><span>EST. 2023</span></footer>
-  <script type="module" src="src/app.js?v=itinerary-tee-times-1"></script>
+     </div>
+   </div>
+   <div id="nextTee" hidden>
+    <p class="eyebrow overline"></p>
+    <h1 id="course"></h1>
+    <div class="teetime"><svg class="ic" aria-hidden="true"><use href="#flag"/></svg><span id="nextLabel"></span><strong id="nextWindow"></strong></div>
+    <div class="actions"><a class="primary" href="#itinerary" id="showToday">Today’s itinerary <svg class="ic down" aria-hidden="true"><use href="#arrow"/></svg></a><span class="nudge" id="courseNote"></span></div>
+   </div>
+  </div>
+</section>
+<div id="leaderboard"></div>
+<section id="standings" aria-labelledby="scoretitle">
+  <svg class="contours" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="none" viewBox="0 0 1600 140" aria-hidden="true"></svg>
+  <div class="wrap scoreboard">
+    <div class="scoreLabel"><h2 id="scoretitle">Cup standings</h2><span id="previewStatus" role="status">Loading official tournament preview…</span></div>
+    <div class="matchup" aria-live="polite" aria-atomic="true">
+      <div class="team team-cardinal tblue"><span class="badge team-code" aria-hidden="true">B</span><div class="teamname"><small>Team </small><h3>Blue</h3></div><strong id="cardinalTotal">—</strong></div>
+      <svg class="trophy" aria-hidden="true"><use href="#cup"/></svg>
+      <div class="team team-silver twhite"><span class="badge team-code" aria-hidden="true">W</span><div class="teamname"><small>Team </small><h3>White</h3></div><strong id="silverTotal">—</strong></div>
+    </div>
+    <button id="scoreToggle" aria-controls="scoreDetail" aria-expanded="false">Details <svg class="ic down" aria-hidden="true"><use href="#next"/></svg></button>
+  </div>
+  <div class="wrap" id="scoreDetail" hidden><b id="scoreSummary"></b><span id="tournamentMeta"></span></div>
+</section>
+<div class="wrap lower">
+ <section id="itinerary" aria-labelledby="itTitle"><div id="matches">
+   <div class="sectionHead"><h2 id="itTitle">Trip itinerary</h2><span class="zone"><svg class="ic" aria-hidden="true"><use href="#clock"/></svg>Eastern time</span></div>
+   <div class="days session-tabs" id="sessionTabs" role="tablist" aria-label="Tournament days"></div>
+   <div id="matchList" role="tabpanel" tabindex="0"></div>
+<p id="pairingNotice" hidden>Pairings will appear after they are published.</p></div>
+ </section>
+ <aside id="legacy" aria-labelledby="pastTitle">
+   <div class="sectionHead"><h2 id="pastTitle">Past trips</h2><a class="quiet" href="past-trips.html" data-past>Results <svg class="ic" aria-hidden="true"><use href="#arrow"/></svg></a></div>
+   <div class="record" hidden>
+    <svg class="cupGhost" aria-hidden="true"><use href="#cup"/></svg>
+    <div class="eyebrow">All-time record</div>
+    <div id="recordStats"></div>
+   </div>
+   <div class="historyList" id="legacyWinners"></div>
+ </aside>
+</div>
+</main>
+<footer>
+ <div class="wrap footerwrap"><svg aria-hidden="true" class="footcrest"><use href="#crest"/></svg><strong>The cup is <em>earned together.</em></strong><span class="established">EST. 2023</span><a href="#top" id="toTop">Back to top <svg class="ic up" aria-hidden="true"><use href="#arrow"/></svg></a></div>
+</footer>
+</div>
+<dialog id="panel" aria-labelledby="pastHeading">
+ <div class="dialogBody">
+  <button type="button" class="dismiss" aria-label="Close past trips">×</button>
+  <p class="eyebrow overline" id="pastHeading">Past trips</p>
+  <div id="archiveTabs" role="tablist" aria-label="Cup editions"></div>
+  <div id="edition" role="tabpanel" tabindex="0"></div>
+ </div>
+</dialog>
+<dialog id="signInPanel" aria-labelledby="authTitle"></dialog>
+<script type="module" src="src/app.js?v=pinehurst-weekend-1"></script>
 </body>
 </html>

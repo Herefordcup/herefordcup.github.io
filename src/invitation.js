@@ -1,0 +1,77 @@
+import { countdownTo, tripClock } from './trip-clock.js?v=pinehurst-weekend-1';
+import { formatHomeDate, formatHomeDateRange, formatItineraryTime } from './home.js?v=itinerary-1';
+
+const byId = (id) => document.getElementById(id);
+const clock = document.querySelector('.countdown');
+const digits = [...clock.querySelectorAll('b')];
+const set = (element, value) => {
+  if (element.textContent !== value) element.textContent = value;
+};
+let countdownTarget = null;
+
+export const pinehurst = (tournament) =>
+  tournament?.editionYear === 2027 && tournament.name === 'Hereford Cup 2027';
+
+function headline(element, name, italic) {
+  const words = italic ? `${name} ${italic}` : name;
+  if (element.textContent === words) return;
+  element.replaceChildren(name);
+  if (italic) {
+    const emphasis = document.createElement('em');
+    emphasis.textContent = italic;
+    element.append(' ', emphasis);
+  }
+}
+
+export function tick(now) {
+  const values = countdownTo(countdownTarget, now);
+  clock.hidden = !values;
+  values?.forEach((n, i) => set(digits[i], String(n).padStart(2, '0')));
+}
+
+export function renderInvitation(tournament, groups, now) {
+  const state = tournament ? tripClock(tournament, groups, now) : null;
+  const destination = pinehurst(tournament);
+  const today = state?.inTrip && state.day === state.today;
+  document.body.classList.toggle('day', Boolean(today));
+  byId('intro').hidden = Boolean(today);
+  byId('nextTee').hidden = !today;
+  countdownTarget = state?.countdown ? state.first : null;
+  tick(now);
+  if (countdownTarget) {
+    clock.title = `First tee: ${formatHomeDate(countdownTarget)} at ${formatItineraryTime(countdownTarget)} ET`;
+  }
+  if (!today) {
+    set(byId('editionLabel'), destination ? 'The 5th Hereford Cup' : 'Annual match play');
+    const dateRange = formatHomeDateRange(tournament?.startsOn, tournament?.endsOn);
+    const year = tournament?.editionYear;
+    const title = destination ? 'Pinehurst' : tournament?.name || 'Hereford Cup';
+    headline(byId('heroTitle'), title, destination ? String(year) : '');
+    byId('heroTitle').classList.toggle('longTitle', !destination);
+    set(byId('tripRange'), destination ? dateRange.replace(/, 2027$/, '') : dateRange);
+    set(byId('tripRegion'), destination ? 'North Carolina' : '');
+    byId('tripRegion').parentElement.hidden = !destination;
+    document.querySelector('.meta').hidden = !dateRange;
+    return state;
+  }
+
+  const label = formatHomeDate(state.today, { weekday: 'long', month: 'long', year: 'numeric' });
+  set(document.querySelector('#nextTee .overline'), label.replace(/, (\d{4})$/, ' · $1'));
+  const next = state.tee ?? state.next;
+  const course = next?.event.title || (destination ? 'Pinehurst' : tournament.name);
+  const split = /^(Pinehurst) (No\. \d+)$|^(The) (Cradle|Matchbox)$/.exec(course);
+  headline(byId('course'), split ? split[1] || split[3] : course, split ? split[2] || split[4] : '');
+  byId('course').classList.toggle('longTitle', course.length > 19);
+  document.querySelector('.teetime').hidden = !next;
+  if (next) {
+    const range = next.end > next.start;
+    const active = range && now >= next.start;
+    const description = range ? (active ? 'Tee window' : 'Next tee window') : 'Next tee time';
+    set(byId('nextLabel'), state.tee ? description : 'Up next');
+    set(byId('nextWindow'), `${next.time} ET`);
+    document.querySelector('.teetime use').setAttribute('href', state.tee ? '#flag' : '#clock');
+  }
+  const note = next?.event.publicDetails;
+  set(byId('courseNote'), note && note !== 'Confirmed.' ? note : '');
+  return state;
+}

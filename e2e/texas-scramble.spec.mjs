@@ -36,6 +36,7 @@ test('an ordinary player can switch itinerary days and read member notes without
   const tabs = page.getByRole('tablist', { name: 'Itinerary days' }).getByRole('tab');
   await expect(tabs).toHaveCount(2);
   const panel = page.getByRole('tabpanel');
+  await tabs.first().click();
   await expect(panel).toContainText('Disposable opening round');
   await expect(panel).toContainText('Time TBD');
   await tabs.nth(1).click();

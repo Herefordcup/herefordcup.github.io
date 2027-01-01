@@ -17,6 +17,7 @@
   <link rel="stylesheet" href="weekend-next.css?v=weekend-flow-1">
   <link rel="stylesheet" href="cup-matchups.css?v=cup-play-1">
   <link rel="stylesheet" href="cup-team-rosters.css?v=cup-rosters-1">
+  <link rel="stylesheet" href="player-access.css?v=pinehurst-weekend-1">
 </head>
 <body class="portal-body">
   <div class="top-rule"></div>
@@ -26,33 +27,35 @@
   </header>
 
   <main class="portal-main">
-    <section class="auth-card" id="authView">
-      <div class="auth-shield"><span>H</span></div>
-      <p class="eyebrow">HEREFORD CUP PLAYER ACCESS</p>
-      <h1 id="authTitle">Your round.<br><em>Your team.</em></h1>
-      <p id="authIntro">Sign in or create an account to join your team, follow every match, and keep your scores in one place.</p>
-
-      <div class="auth-mode" id="authModeSelector" role="tablist" aria-label="Account access">
-        <button class="auth-mode-button is-active" id="authModeSignIn" type="button" role="tab" aria-selected="true">Sign in</button>
-        <button class="auth-mode-button" id="authModeSignUp" type="button" role="tab" aria-selected="false">Create account</button>
+    <section id="authView" aria-labelledby="authTitle" data-player-access>
+      <button class="access-close" type="button" aria-label="Close and return to Hereford Cup">×</button>
+      <p class="access-kicker">Player portal</p>
+      <h1 id="authTitle">Your round. <em>Your team.</em></h1>
+      <p id="authIntro" hidden>Choose a new password with at least 8 characters.</p>
+      <div id="authModeSelector" role="tablist" aria-label="Account access">
+        <button id="authModeSignIn" type="button" role="tab" aria-controls="accessFields" aria-selected="true">Sign in</button>
+        <button id="authModeSignUp" type="button" role="tab" aria-controls="accessFields" aria-selected="false" tabindex="-1">Create account</button>
       </div>
-
-      <form class="email-auth-form" id="emailAuthForm" novalidate>
-        <label id="displayNameField" hidden>Display name<input id="displayName" name="displayName" autocomplete="name" maxlength="60"></label>
-        <label id="emailAddressField">Email address<input id="emailAddress" name="email" type="email" autocomplete="email" required></label>
-        <label>Password<input id="emailPassword" name="password" type="password" autocomplete="current-password" minlength="8" required></label>
-        <div class="auth-form-row">
-          <button class="forgot-password" id="forgotPassword" type="button">Forgot password?</button>
-          <button class="button button-primary" id="emailAuthSubmit" type="submit">Sign in</button>
+      <div id="accessFields" role="tabpanel" aria-labelledby="authModeSignIn">
+        <p id="authAccessNote" hidden>Verify your email, then return here and sign in to request access. New player accounts require administrator approval.</p>
+        <div id="providerAccess">
+          <button id="googleSignIn" type="button"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18"><path fill="#4285f4" d="M22.6 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.94a5.07 5.07 0 0 1-2.2 3.33v2.76h3.56c2.1-1.92 3.3-4.75 3.3-8.1Z"/><path fill="#34a853" d="M12 23c2.97 0 5.46-.98 7.3-2.65l-3.56-2.76c-.98.66-2.25 1.05-3.74 1.05-2.88 0-5.32-1.95-6.2-4.57H2.13v2.84A11.01 11.01 0 0 0 12 23Z"/><path fill="#fbbc05" d="M5.8 14.07a6.64 6.64 0 0 1 0-4.14V7.09H2.13a11.09 11.09 0 0 0 0 9.82Z"/><path fill="#ea4335" d="M12 5.36c1.6 0 3.04.55 4.17 1.63l3.12-3.12C17.45 2.1 14.97 1 12 1a11.01 11.01 0 0 0-9.87 6.09L5.8 9.93c.88-2.62 3.32-4.57 6.2-4.57Z"/></svg> Continue with Google</button>
         </div>
-      </form>
-
-      <p class="auth-message" id="authMessage" role="status" aria-live="polite"></p>
-      <div class="auth-divider" id="authDivider"><span>or continue with</span></div>
-      <div class="provider-grid" id="providerAccess">
-        <button class="provider-button google-button" id="googleSignIn" type="button"><span aria-hidden="true">G</span> Google</button>
+        <p id="authDivider">or use email</p>
+        <form id="emailAuthForm" method="post" novalidate inert>
+          <label id="displayNameField" hidden>Display name<input id="displayName" name="displayName" autocomplete="name" maxlength="60"></label>
+          <label id="emailAddressField">Email address<input id="emailAddress" name="email" type="email" autocomplete="email" required></label>
+          <div>
+            <div class="password-line">
+              <label for="emailPassword">Password</label>
+              <button id="forgotPassword" type="button">Forgot password?</button>
+            </div>
+            <input id="emailPassword" name="password" type="password" autocomplete="current-password" minlength="8" required>
+          </div>
+          <button id="emailAuthSubmit" type="submit">Sign in</button>
+        </form>
+        <p id="authMessage" role="status" aria-live="polite"></p>
       </div>
-      <p class="auth-note" id="authAccessNote">New player accounts require administrator approval before tournament access is enabled.</p>
       <div class="setup-message" id="setupMessage" hidden><strong>Backend setup pending</strong><p>The account experience is built. Connect the Hereford Cup Supabase project to activate sign-in and shared scoring.</p></div>
     </section>
 
@@ -263,6 +266,6 @@
     </form>
   </dialog>
 
-  <script type="module" src="src/portal.js?v=draft-handoff-1"></script>
+  <script type="module" src="src/portal.js?v=pinehurst-weekend-1"></script>
 </body>
 </html>

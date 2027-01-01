@@ -131,28 +131,92 @@ export function legacyResultText(result = {}, editionYear) {
   return 'Points split';
 }
 
-export function renderLegacyWinners({ container, editions, emptyMessage = 'Champions will appear after results are published.' }) {
-  const champions = normalizedEditions(editions)
-    .filter(edition => edition.winner_name)
-    .sort((left, right) => right.edition_year - left.edition_year);
-  container.replaceChildren();
-  if (!champions.length) {
-    container.append(node('p', 'legacy-pending', emptyMessage));
-    return;
+// Never infer an unrecorded winner from a partial scorecard. The published
+// edition is the authority, including for the confirmed Frisco tie.
+export function winningSide(edition) {
+  const result = legacyOutcome(edition);
+  if (result?.label === 'FINAL RESULT' && result.title === 'Tie') return 'Tie';
+  const winner = String(result?.title ?? '').trim();
+  if (/^(blue|team blue|blue team)$/i.test(winner)) return 'Blue';
+  if (/^(white|team white|white team)$/i.test(winner)) return 'White';
+  return null;
+}
+
+export function pointPair(edition) {
+  if (!legacyOutcome(edition)?.score) return [];
+  // Some historic editions have a published final score but no numeric fields.
+  const score = normalizeLegacyText(edition.final_score);
+  const parts = /^Blue (\d+(?:\.\d+)?) - White (\d+(?:\.\d+)?)$/i.exec(score);
+  if (parts) return parts.slice(1).map(Number);
+  if (recordedNumber(edition.cardinal_total) && recordedNumber(edition.silver_total)) {
+    return [edition.cardinal_total, edition.silver_total];
   }
-  for (const edition of champions) {
-    const champion = node('article', 'legacy-champion');
-    champion.append(node('span', '', String(edition.edition_year)));
-    const identity = node('div');
-    identity.append(node('small', '', 'CHAMPION'));
-    identity.append(node('strong', '', edition.winner_name));
-    champion.append(identity);
-    container.append(champion);
+  return [];
+}
+
+function completedTrips(editions) {
+  return normalizedEditions(editions).filter(e => e.published !== false && e.status === 'completed').reverse();
+}
+
+export function initialEdition(editions, year) {
+  const published = normalizedEditions(editions).filter(e => e.published !== false);
+  return published.find(e => String(e.edition_year) === String(year)) ?? completedTrips(published)[0] ?? published.at(-1);
+}
+
+export function tripRecord(editions) {
+  const record = {blue:0, white:0, ties:0};
+  for (const edition of completedTrips(editions)) {
+    const side = winningSide(edition);
+    if (side === 'Blue') record.blue++;
+    else if (side === 'White') record.white++;
+    else if (side === 'Tie') record.ties++;
+  }
+  return record;
+}
+
+export function verifiedGroups(edition) {
+  const [blue, white] = pointPair(edition);
+  if (blue == null || white == null) return [];
+  const groups = groupLegacyResults(edition.legacy_results);
+  if (groups.some(group => group.unresolvedRows || group.results.some(item =>
+    item.confidence === 'unresolved' || !recordedNumber(item.cardinal_points) || !recordedNumber(item.silver_points)))) return [];
+  const agrees = (key, total) => Math.abs(groups.reduce((sum,g) => sum + g[key], 0) - total) < 1e-6;
+  return agrees('bluePoints',blue) && agrees('whitePoints',white) ? groups : [];
+}
+
+export function renderLegacyWinners({ container, record, editions, emptyMessage = 'Results will appear after they are published.' }) {
+  const completed = completedTrips(editions);
+  container.replaceChildren();
+  record.replaceChildren();
+  const { blue, white, ties } = tripRecord(completed);
+  record.parentElement.hidden = !blue && !white && !ties;
+  for (const [count, label] of [[blue, 'Blue'], [white, 'White'], [ties, ties === 1 ? 'Tie' : 'Ties']]) {
+    const item = node('div');
+    item.append(node('b', '', count), ` ${label}`);
+    record.append(item);
+  }
+  if (!completed.length) container.append(node('p', 'legacy-pending', emptyMessage));
+  for (const edition of completed) {
+    const row = node('a', 'historyRow');
+    row.href = `past-trips.html?year=${edition.edition_year}`;
+    row.dataset.year = edition.edition_year;
+    row.dataset.past = '';
+    const side = winningSide(edition);
+    const result = side === 'Tie' ? `${pointPair(edition).join('–')} tie`
+      : side ? `Team ${side}` : legacyOutcome(edition)?.title || 'Result not recorded';
+    const arrow = document.createElementNS('http://www.w3.org/2000/svg','svg');
+    const icon = document.createElementNS(arrow.namespaceURI, 'use');
+    icon.setAttribute('href', '#next');
+    arrow.setAttribute('aria-hidden', 'true');
+    arrow.setAttribute('class','ic');
+    arrow.append(icon);
+    row.append(node('time', '', edition.edition_year), node('b','',edition.venue), node('span','',result), arrow);
+    container.append(row);
   }
 }
 
-export function renderLegacyArchive({ timeline, details, gallery, editions, photoUrl, emptyMessage = 'No published Legacy editions yet.' }) {
-  const archive = normalizedEditions(editions);
+export function renderLegacyArchive({ timeline, details, gallery, editions, photoUrl, year, emptyMessage = 'No published Legacy editions yet.' }) {
+  const archive = normalizedEditions(editions).filter(e => e.published !== false);
   timeline.replaceChildren();
   details.replaceChildren();
   gallery.replaceChildren();
@@ -160,7 +224,7 @@ export function renderLegacyArchive({ timeline, details, gallery, editions, phot
     details.append(node('p', 'legacy-pending', emptyMessage));
     return;
   }
-  let selected = archive.find(edition => edition.status === 'planned') ?? archive.at(-1);
+  let selected = initialEdition(archive, year);
 
   function renderSelected() {
     details.replaceChildren();
@@ -237,7 +301,18 @@ export function renderLegacyArchive({ timeline, details, gallery, editions, phot
       openButton.type = 'button';
       openButton.setAttribute('aria-label', `View ${photo.caption || `${selected.venue} ${selected.edition_year}`} full size`);
       const image = node('img');
-      image.src = photoUrl(photo);
+      openButton.disabled = true;
+      const unavailable = () => {
+        if (gallery.contains(figure)) figure.replaceChildren(node('p', 'legacy-pending', 'Photo temporarily unavailable.'));
+      };
+      image.addEventListener('error', unavailable, { once: true });
+      // A slow response from the last tab must not paint over a new edition.
+      Promise.resolve().then(() => photoUrl(photo)).then(url => {
+        if (!gallery.contains(figure)) return;
+        if (!url) return unavailable();
+        image.src = url;
+        openButton.disabled = false;
+      }).catch(unavailable);
       image.alt = photo.caption || `${selected.venue} ${selected.edition_year}`;
       image.loading = 'lazy';
       openButton.append(image);

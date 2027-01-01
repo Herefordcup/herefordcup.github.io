@@ -21,8 +21,9 @@ after(async () => { await browser?.close(); });
 
 // Exercise the real portal HTML, scripts, CSS and membership gate. Only the
 // transport is a fixture. No production session, data or external network.
-async function openHome(t, { width = 390, rows = events, membership = 'active', competitionProbe = false, archiveOnlyAdmin = false } = {}) {
+async function openHome(t, { width = 390, rows = events, membership = 'active', competitionProbe = false, archiveOnlyAdmin = false, now = '2027-03-15T10:00:00Z' } = {}) {
   const page = await browser.newPage({ viewport: { width, height: 844 }, timezoneId: 'Asia/Tokyo', serviceWorkers: 'block' });
+  await page.clock.setFixedTime(new Date(now));
   t.after(() => page.close());
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -73,6 +74,32 @@ test('Home shows only the current edition’s team; an organizer with a 2099-onl
   const active=await openHome(t);
   await expect(active.locator('#homeTeam')).toHaveText('White');
   await expect(active.locator('#adminLink')).toBeHidden();
+});
+
+test('member itinerary opens the Eastern tournament day, not the visitor’s local tomorrow', async t => {
+  const p = await openHome(t, { now:'2027-03-21T01:30:00Z' });
+  await expect(p.locator('#schedulePreview [aria-selected=true]')).toContainText('Sat, Mar 20');
+  await expect(p.getByRole('tabpanel')).toContainText('The Cradle');
+});
+
+test('the two-day scramble itinerary opens on Friday and can switch to Thursday and back', async t => {
+  const page = await openHome(t, { now: '2027-03-19T14:00:00Z', rows: [
+    { title: 'Disposable opening round', event_type: 'golf', starts_at: '2027-03-18T17:00:00Z', time_precision: 'tbd' },
+    { title: 'Disposable team breakfast', event_type: 'meal', starts_at: '2027-03-19T12:00:00Z', time_precision: 'exact', notes: 'Player meeting point: the clubhouse.' },
+  ] });
+  const tabs = page.getByRole('tablist', { name: 'Itinerary days' }).getByRole('tab');
+  await expect(tabs).toHaveCount(2);
+  const panel = page.getByRole('tabpanel');
+  await expect(panel).toHaveAccessibleName(/Fri, Mar 19/);
+  await tabs.first().click();
+  await expect(panel).toHaveAccessibleName(/Thu, Mar 18/);
+  await expect(panel).toContainText('Disposable opening round');
+  await expect(panel).toContainText('Time TBD');
+  await tabs.nth(1).click();
+  await expect(panel).toHaveAccessibleName(/Fri, Mar 19/);
+  await expect(panel).toContainText('Disposable team breakfast');
+  await expect(panel).toContainText('Player meeting point: the clubhouse.');
+  await expect(panel).not.toContainText('Disposable opening round');
 });
 
 test('the player sees one tournament day at a time, with Eastern times and all member event details', async t => {

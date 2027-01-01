@@ -1,0 +1,22 @@
+/* Original Latin variable fonts from Google Fonts, with the adjacent OFL licenses. */
+@font-face {
+  font-family: 'DM Sans';
+  font-style: normal;
+  font-weight: 400 900;
+  font-display: swap;
+  src: url('dm-sans.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Libre Franklin';
+  font-style: normal;
+  font-weight: 600 900;
+  font-display: swap;
+  src: url('libre-franklin.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Libre Franklin';
+  font-style: italic;
+  font-weight: 600 900;
+  font-display: swap;
+  src: url('libre-franklin-italic.woff2') format('woff2');
+}

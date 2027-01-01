@@ -1,5 +1,6 @@
 import { formatHomeDate, formatItineraryTime, groupPublicSchedule } from './home.js?v=itinerary-1';
 import { firstItineraryStart, teeTimeColumn } from './itinerary-tee-times.js?v=itinerary-tee-times-1';
+import { itineraryDay } from './trip-clock.js?v=pinehurst-weekend-1';
 
 function node(tag, className, text) {
   const el = document.createElement(tag);
@@ -31,7 +32,7 @@ function eventCard(event) {
   return card;
 }
 
-export function renderMemberItinerary(container, events) {
+export function renderMemberItinerary(container, events, tournament) {
   // Reuse the public schedule's tournament-timezone grouping, not its data feed.
   const days = groupPublicSchedule({ events: events.map(event => ({ ...event,
     startsAt: firstItineraryStart(event.tee_times, event.starts_at),
@@ -50,7 +51,8 @@ export function renderMemberItinerary(container, events) {
     tab.id = `member-day-${date}`;
     tab.setAttribute('role', 'tab');
     tab.setAttribute('aria-controls', `${tab.id}-panel`);
-    tab.append(node('span', '', `DAY ${index + 1}`), document.createTextNode(formatHomeDate(date, { weekday: 'short' })));
+    const optional = tournament?.edition_year === 2027 && tournament.name === 'Hereford Cup 2027' && date === '2027-03-18';
+    tab.append(node('span', '', `DAY ${index + 1}${optional ? ' · OPTIONAL' : ''}`), document.createTextNode(formatHomeDate(date, { weekday: 'short' })));
     tab.addEventListener('click', () => select(index));
     tab.addEventListener('keydown', event => {
       if (event.altKey || event.ctrlKey || event.metaKey) return;
@@ -87,6 +89,7 @@ export function renderMemberItinerary(container, events) {
       panel.hidden = i !== index;
     });
   }
-  select(0);
+  const landing = itineraryDay(days);
+  select(days.findIndex(group => group.date === landing));
   container.replaceChildren(tablist, ...panels);
 }
