@@ -6,3 +6,23 @@
 .portal-body .score-entry [hidden] { display: none !important; }
 .assignment-summary{margin:14px 0;padding:14px;border:1px solid var(--line);background:#fff}.assignment-summary strong{display:block;font:800 16px 'Libre Franklin',Arial,sans-serif}.assignment-summary ul{margin:8px 0 0;padding-left:18px;color:var(--muted);font-size:12px;line-height:1.55}.team-scorecard{display:grid;gap:14px}.contribution-progress{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.contribution-progress>div{padding:10px;border:1px solid var(--line);background:#f7f5f1;font-size:12px;font-weight:700}.contribution-progress>div.is-complete{border-color:#5a9a69;background:#f0f8f2;color:#26723a}.team-scorecard .hole-row{grid-template-columns:44px minmax(70px,.7fr) minmax(100px,1fr) minmax(140px,1.2fr) auto}.team-scorecard label{display:grid;gap:5px;color:var(--muted);font-size:10px;font-weight:800}.team-scorecard input,.team-scorecard select{min-width:0;width:100%;border:1px solid var(--line);background:#fff;padding:10px;font:inherit}.outcome-hole-row{grid-template-columns:44px minmax(100px,1fr) minmax(160px,1.5fr) auto!important}@media(max-width:620px){.contribution-progress{grid-template-columns:1fr}.team-scorecard .hole-row,.outcome-hole-row{grid-template-columns:38px 1fr!important}.team-scorecard .hole-row label,.team-scorecard .hole-row button{grid-column:2}}
 .notification-preferences-form [hidden]{display:none!important}
+
+/* Keep the status beside the title, not beside every line of a long lineup. */
+#cupMatchList .match-list-item {
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 5px 12px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+#cupMatchList .match-list-item > div { display: contents; }
+#cupMatchList .match-list-item small { grid-column: 1 / -1; font-size: 14px; }
+#cupMatchList .match-list-item > strong {
+  grid-area: 1 / 2;
+  align-self: baseline;
+  font-size: 12px;
+  letter-spacing: .04em;
+}
+@media (max-width: 480px) {
+  #cupMatchList .match-list-item { grid-template-columns: minmax(0, 1fr); }
+  #cupMatchList .match-list-item > strong { grid-area: auto; }
+}

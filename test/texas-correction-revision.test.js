@@ -19,7 +19,8 @@ async function card(t, size = 2, throughMigration) {
     if (id === white || id === whitePartner) await as(admin, "select public.set_tournament_member_team($1,$2,'cardinal')", [tournament,id]);
     await as(admin, 'select public.set_tournament_member_handicap($1,$2,0)', [tournament,id]);
   }
-  await as(admin, "update public.tournaments set status='live',starts_on='2099-03-19',ends_on='2099-03-21' where id=$1", [tournament]);
+  // The disposable DB owner sets up the season; all actual scoring uses the players and organizer.
+  await db.query("update public.tournaments set status='live',starts_on='2099-03-19',ends_on='2099-03-21' where id=$1", [tournament]);
   await as(admin, `insert into public.legacy_editions(edition_year,venue,destination,status,published)
     values(2099,'Fixture links','Fixture city','planned',false)`);
   const [{ id: session }] = await as(admin, 'select public.save_texas_scramble_plan($1,$2) id', [

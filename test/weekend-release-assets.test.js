@@ -10,12 +10,13 @@ const draftKey='draft-handoff-1';
 test('approved weekend controls cannot be served through a stale Admin or Portal import chain',async()=>{
   const [admin,portal,hub,adminJs,portalJs]=await Promise.all(['admin.html','portal.html','src/competition-hub.js','src/admin.js','src/portal.js'].map(source));
   for(const [html,file] of [[admin,'admin'],[portal,'portal']]){
-    const entryKey = 'cup-scoring-1';
+    const entryKey = 'cup-weekend-2';
     assert.ok(html.includes(`src="src/${file}.js?v=${entryKey}"`),`${file} entrypoint`);
     assert.ok(html.includes(`href="draft-board.css?v=${key}"`),`${file} draft board`);
   }
-  assert.ok(admin.includes(`admin-workspaces.js?v=${skills}`));
-  for(const file of ['admin-workspaces.css','friday-tee-sheet.css','organizer-attention.css'])assert.ok(admin.includes(`${file}?v=${key}`),file);
+  assert.ok(admin.includes('admin-workspaces.js?v=cup-weekend-2'));
+  assert.ok(admin.includes('admin-workspaces.css?v=cup-weekend-2'));
+  for(const file of ['friday-tee-sheet.css','organizer-attention.css'])assert.ok(admin.includes(`${file}?v=${key}`),file);
   for(const file of ['captain-draft','pair-scramble','skills-contests','friday-tee-sheet','organizer-attention']){
     const release=file==='skills-contests' ? skills : file==='pair-scramble' ? play : file==='captain-draft' ? draftKey : file==='organizer-attention' ? key : rules;
     assert.ok(hub.includes(`import('./${file}.js?v=${release}')`),file);

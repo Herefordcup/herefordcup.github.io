@@ -1,4 +1,5 @@
 import { isMatchComplete } from './scoring.js';
+import { readSheet } from './friday-tee-sheet-model.js?v=cup-rules-2027-1';
 
 // A read-only view for Home and Cup. Never install these rows in the scorecard's
 // assignments, rounds or segment bindings; Play verifies those independently.
@@ -48,7 +49,7 @@ function validResult(row, edition, previous, receipt, owners) {
 // Read the edition, not the tee-bound cards (or just the cards present at login).
 // Exact count makes a truncated projection unavailable instead of a partial total.
 export async function readCupResults(client, edition, previous, receipts) {
-  const {data, error, count} = await client.from('matches').select(`id,tournament_id,name,starts_at,format,course_id,cup_tee_id,status,
+  const {data, error, count} = await client.from('matches').select(`id,tournament_id,name,starts_at,format,course_id,cup_tee_id,status,cup_texas_started,
     match_segments(id,match_id,status,start_hole,end_hole,format,scoring_mode,handicap_allowance,match_stroke_cap,differential,holes_played,point_value)`,
     {count:'exact'}).eq('tournament_id',edition);
   if (error || !Array.isArray(data)) throw new Error('Cup results could not be verified.');
@@ -80,6 +81,54 @@ export async function readCupResults(client, edition, previous, receipts) {
     unavailable.delete(key); accepted++;
   }
   return { rows, unavailable, complete:accepted === data.length && accepted === count && !unavailable.size };
+}
+
+// Match the Cup roster's privacy fallback even for frozen pairing names.
+export function cupPlayerName(value) {
+  const name = typeof value === 'string' ? value.trim() : '';
+  return name && !/@|[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}/i.test(name) ? name : 'Player';
+}
+
+// These are display rows, never match_segments. The immutable sheet supplies
+// the tee times and identities; the native cards supply names and results.
+export async function readCupFriday(client, edition) {
+  const receipt = await client.rpc('get_friday_tee_sheet', {target_tournament_id:edition});
+  if (receipt.error) throw new Error('Friday sheet unavailable');
+  const sheet = readSheet(receipt.data,edition);
+  if (!sheet) return;
+  const texas = new Map(sheet.groups.filter(g => g.kind === 'texas').map(g => [g.card_id,g]));
+  const slots = sheet.groups.filter(g => g.kind === 'pairs');
+  return { texas, readPairs:() => readPairResults(client,edition,slots) };
+}
+
+async function readPairResults(client, edition, slots) {
+  // The opening hole tells us a side has posted even before both scores are
+  // in. No gross scores, reporters or full scorecards are needed for the list.
+  const {data,error} = await client.from('pair_scramble_matches').select(`id,tournament_id,course_id,tee_id,roster,
+    pair_scramble_nines(match_id,nine,played,lead,settled),pair_scramble_scores(hole)`)
+    .eq('tournament_id',edition).in('id',slots.map(g => g.card_id)).in('pair_scramble_scores.hole',[1,10]);
+  if (error || !Array.isArray(data) || data.length !== slots.length) throw new Error('Friday results incomplete');
+  const cards = new Map(data.map(m => [m.id,m]));
+  return slots.map(slot => {
+    const m = cards.get(slot.card_id), roster = m?.roster;
+    if (m?.tournament_id !== edition || m.course_id !== slot.course_id || m.tee_id !== slot.tee_id
+      || !Array.isArray(roster) || roster.length !== 4 || ![...slot.blue,...slot.white].every((id,i) =>
+        roster[i]?.user_id === id && roster[i].side === (i < 2 ? 'cardinal' : 'silver'))
+      || !Array.isArray(m.pair_scramble_nines) || m.pair_scramble_nines.length !== 2 || !Array.isArray(m.pair_scramble_scores)) {
+      throw new Error('Friday assignment changed');
+    }
+    const nines = [1,2].map(number => {
+      const n = m.pair_scramble_nines.find(row => row.nine === number);
+      const started = m.pair_scramble_scores.some(h => h.hole === (number === 1 ? 1 : 10));
+      if (n?.match_id !== m.id || !inRange(n.played,0,9) || !inRange(n.lead,-n.played,n.played) || (n.played && !started)
+          || n.settled !== isMatchComplete({differential:n.lead,holesPlayed:n.played},9)) throw new Error('Friday result unavailable');
+      return { number, started, settled:n.settled, differential:n.lead, holesPlayed:n.played };
+    });
+    const names = side => roster.filter(p => p.side === side).map(p => cupPlayerName(p.name)).join(' & ');
+    return { format:'pair_scramble', name:'2v2 Scramble', starts_at:slot.starts_at, course:slot.course_name, tee:slot.tee_name,
+      blue:names('cardinal'), white:names('silver'), nines,
+      status:nines.every(n => n.settled) ? 'final' : nines.some(n => n.started) ? 'live' : 'scheduled' };
+  });
 }
 
 // As in the official public totals, consume the stored final award. For Texas

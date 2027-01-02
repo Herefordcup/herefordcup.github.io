@@ -18,6 +18,7 @@ const argsByRPC = {
   save_match_plan_with_entry_modes:['match_payload','segment_payload'], save_cup_side_match_plan:['match_payload','segment_payload','p_tee_id'],
   finish_cup_legacy_round_setup:['p_tournament_id','p_match_id','p_tee_id','p_expected_setup'],
   get_cup_side_card:['p_tournament_id','p_match_id'], submit_match_hole_outcome:['target_segment_id','target_hole_number','target_winner'],
+  finish_cup_side_nine:['p_tournament_id','p_match_id','p_segment_id','p_tee_id','p_revision'],
   complete_match_if_ready:['target_match_id'], submit_cup_side_hole:['p_tournament_id','p_match_id','p_segment_id','p_tee_id','p_hole','p_scores'],
 };
 const matchesSQL = `select m.*,jsonb_build_object('name',c.name) courses,null::jsonb texas_scramble_squads,
@@ -38,7 +39,7 @@ export async function resultProjection(read,fields,filters,options) {
   assert.ok(filters.tournament_id && Object.keys(filters).every(k=>['tournament_id','id'].includes(k)));
   const projection=/^([\w,]+),match_segments\(([\w,]+)\)$/.exec(fields.replace(/\s/g,''));assert.ok(projection);
   const [top,child]=projection.slice(1).map(s=>s.split(','));
-  assert.ok(top.every(k=>['id','tournament_id','cup_tee_id','status','course_id','name','format','starts_at'].includes(k)));
+  assert.ok(top.every(k=>['id','tournament_id','cup_tee_id','status','course_id','name','format','starts_at','cup_texas_started'].includes(k)));
   assert.ok(child.every(k=>['id','match_id','status','differential','holes_played','point_value','start_hole','end_hole','format','scoring_mode','handicap_allowance','match_stroke_cap'].includes(k)));
   const data=await read(`select ${top.map(k=>`m.${k}`).join(',')},coalesce((select jsonb_agg(jsonb_build_object(${child.map(k=>`'${k}',s.${k}`).join(',')}))
     from public.match_segments s where s.match_id=m.id),'[]') match_segments from public.matches m

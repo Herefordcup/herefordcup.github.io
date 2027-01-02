@@ -4,6 +4,7 @@ import { chromium, expect } from '@playwright/test';
 import * as stats from '../src/stats.js';
 import { createMixedEntryFixture } from '../scripts/e2e/mixed-entry-fixture.mjs';
 import { openMixedPage } from './fixtures/cup-mixed-page.mjs';
+import { pickupField } from './fixtures/cup-side-pickup.mjs';
 
 // One Sunday, deliberately different halves and a clinch before the ninth hole.
 function rotation({ anchors = ['a', 'b'], fixedSide = 'cardinal', times = ['07:30', '07:30'] } = {}) {
@@ -116,6 +117,54 @@ test('only nearby tee slots on the same Eastern date can be one Singles outing',
     data.matches[0].starts_at = first;
     data.matches[1].starts_at = second;
     assert.equal(stats.statisticsByOuting(data).length, count, `${first} and ${second}`);
+  }
+});
+
+function pickedRotation(indexes, options) {
+  const data = rotation(options);
+  for (const i of indexes) {
+    const s = data.segments[i];
+    s.cup_pickup_confirmed = true;
+    s.differential = 5;
+    data.statistics = data.statistics.filter(r => r.match_id !== s.match_id || !s.match_segment_players.some(p => p.user_id === r.user_id));
+  }
+  return data;
+}
+
+test('a pickup on either nine combines only a switcher’s two complete sources, including across two pickups', () => {
+  for (const fixedSide of ['cardinal', 'silver']) {
+    for (const [picked, mover, gross, ids] of [
+      [[0], 'd', 92, ['card-1-d', 'card-0-d']], [[1], 'c', 78, ['card-0-c', 'card-1-c']],
+      [[0, 3], 'd', 92, ['card-1-d', 'card-0-d']], [[1, 2], 'c', 78, ['card-0-c', 'card-1-c']],
+    ]) {
+      const data = pickedRotation(picked, { fixedSide });
+      data.matches.reverse();
+      const outings = stats.statisticsByOuting(data);
+      assert.deepEqual(outings.filter(r => r.round_ids), [{ user_id: mover, round_ids: ids, tournament_id: 'cup',
+        holes_played: 18, gross_total: gross, par_total: 70, to_par: gross - 70 }]);
+      assert.deepEqual(outings.filter(r => !r.round_ids), data.statistics.filter(r => r.user_id !== mover));
+      assert.deepEqual(stats.statisticsByOuting({ ...data, statistics: outings }), outings);
+    }
+  }
+});
+
+test('missing records, a clinch without confirmation or ambiguous pickup cards never justify a join', () => {
+  for (const [reason, change] of [
+    ['no marker', d => { delete d.segments[0].cup_pickup_confirmed; }],
+    ['not confirmed', d => { d.segments[0].cup_pickup_confirmed = false; }],
+    ['wrong nine', d => { d.segments[0].cup_pickup_confirmed = false; d.segments[1].cup_pickup_confirmed = true; }],
+    ['extra partial round', d => d.statistics.push(rotation().statistics[0])],
+    ['missing unrelated row', d => d.statistics.pop()],
+    ['wrong length', d => { d.statistics[0].holes_played = 8; }],
+    ['same source twice', d => { d.statistics[0].round_id = d.statistics[2].round_id; }],
+    ['unrelated bad total', d => { d.statistics[1].to_par++; }],
+  ]) {
+    const data = pickedRotation([0]);
+    change(data);
+    assert.deepEqual(stats.statisticsByOuting(data), data.statistics, reason);
+  }
+  for (const data of [pickedRotation([0, 2]), pickedRotation([0], { times: ['07:30', '07:40', '07:50'] })]) {
+    assert.deepEqual(stats.statisticsByOuting(data), data.statistics);
   }
 });
 
@@ -235,7 +284,7 @@ async function weekend(t, { whiteAnchors = false, secondSlot = '2027-03-21T11:40
   return { ...f, cup, rows, second, raw };
 }
 
-async function displayed(page) {
+async function displayed(page, playerLabel = 'Test golfer') {
   const values = async id => (await page.locator(`#${id} .stat-item strong`).allTextContents()).map(Number);
   await expect(page.locator('#homeView')).toBeVisible();
   const rounds = Number(await page.locator('#homeRounds').textContent()), home = await values('homePlayerStats');
@@ -244,10 +293,41 @@ async function displayed(page) {
   const mine = await values('playerStats'), league = await values('leagueStats');
   await page.locator('#memberNav [data-member-view="more"]').click();
   await expect(page.locator('#playersList')).toBeVisible();
-  const golfers = page.locator('#playersList article').filter({ hasText: 'Test golfer' });
+  const golfers = page.locator('#playersList article').filter({ hasText: playerLabel });
   const directory = (await golfers.locator('.player-directory-metrics span:last-child strong').allTextContents()).map(Number);
   return { rounds, home, mine, league, directory };
 }
+
+test('a confirmed Singles pickup leaves the other switcher one 18-hole outing on Home, Stats and Players', async t => {
+  const f = await pickupField(t);
+  // A plays C then D, B plays D then C. Only A and C pick up on the front.
+  const [ac, ad] = await f.plan(f.nine(1, [0, 1]), f.nine(10, [0, 3]));
+  const [bd, bc] = await f.plan(f.nine(1, [2, 3]), f.nine(10, [2, 1]));
+  for (let h = 1; h <= 5; h++) await f.play(ac, h, 3, 4);
+  const { pickup } = (await f.read(f.blue, ac)).segments[0];
+  assert.deepEqual([pickup.differential, pickup.holes_played], [5, 5]);
+  assert.equal((await f.pickup(f.blue, ac, pickup.revision)).completion.finalized, false);
+  for (const nine of [ad, bd, bc]) {
+    for (let h = nine.start_hole; h <= nine.end_hole; h++) await f.play(nine, h, 4, 4);
+  }
+
+  const official = () => f.as(f.whitePartner, 'select * from official_round_statistics where tournament_id=$1 order by round_id', [f.cup]);
+  const before = await official();
+  assert.deepEqual(before.filter(r => r.match_id === ac.match_id).map(r => [r.user_id, r.holes_played, r.gross_total]),
+    [[f.whitePartner, 9, 36]], 'neither incomplete round qualifies');
+  assert.deepEqual(before.filter(r => r.match_id === bd.match_id).map(r => [r.user_id, r.holes_played, r.gross_total]).sort(),
+    [[f.bluePartner, 18, 72], [f.white, 9, 36], [f.whitePartner, 9, 36]].sort());
+  const browser = await chromium.launch({ channel: 'chrome', args: ['--disable-background-networking'] });
+  t.after(() => browser.close());
+  const writes = [], page = await openMixedPage(t, browser, f, f.whitePartner, 'portal.html', writes);
+  assert.deepEqual(await displayed(page, 'Golfer'), {
+    rounds: 1, home: [1, 18, 0], mine: [1, 18, 72, 0], league: [3, 3, 45, 0], directory: [0, 1, 1, 1],
+  });
+  assert.deepEqual(writes, []);
+  assert.deepEqual(await official(), before);
+  assert.deepEqual(await f.rows('select count(*)::int scores, (select count(*)::int from match_result_audit) awards from scores'),
+    [{ scores: 64, awards: 4 }]);
+});
 
 test('staggered Singles cards count once on Home, Stats and Players for both the switcher and anchor', async t => {
   const f = await weekend(t);

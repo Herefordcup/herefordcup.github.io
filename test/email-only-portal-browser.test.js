@@ -65,3 +65,21 @@ test('a missing email-preference read leaves the rest of the portal available wi
   assert.equal(refused,1);assert.equal(await editor.locator('input:enabled,button:enabled').count(),0);assert.deepEqual(writes,[]);
   await expect(page.locator('#memberNav').getByRole('button',{name:'Home',exact:true})).toBeVisible();
 });
+
+test('Pinehurst golfers see the once-daily schedule and can opt out without losing time changes',async t=>{
+  const f=await field(t),writes=[];
+  await f.db.query(`update public.tournaments set slug='hereford-cup-2027' where id=$1`,[f.cup]);
+  const page=await openMixedPage(t,chrome,f,f.blue,'portal.html',writes);
+  await more(page);
+  const editor=form(page), daily=editor.getByRole('checkbox',{name:/daily schedule/i});
+  await expect(daily).toHaveAccessibleName(/one email.*6 PM Eastern.*night before.*tee times/i);
+  await expect(daily).toBeChecked();
+  await expect(editor).not.toContainText(/12-hour reminders/);
+  await expect(editor.getByRole('checkbox',{name:/schedule changes.*your matches/i})).toBeChecked();
+  await daily.uncheck();
+  await editor.getByRole('button',{name:'Save notification settings'}).click();
+  await expect(editor.getByRole('status')).toHaveText('Notification settings saved.');
+  assert.deepEqual(await f.rows(`select reminders_enabled,schedule_updates_enabled from public.notification_preferences
+    where tournament_id=$1 and user_id=$2`,[f.cup,f.blue]),[{reminders_enabled:false,schedule_updates_enabled:true}]);
+  assert.equal(writes.length,1);
+});

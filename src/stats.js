@@ -6,7 +6,7 @@ const singlesWindowMs = 40 * 60_000; // Full 07:30–08:10 spread on the 2027 it
 // A two-nine Singles card follows one golfer for 18 holes. Identify the two
 // opponents from the saved sides, not from today's roster or the match name.
 function singlesRotation(nines, rows) {
-  if (nines.length !== 2 || rows.length !== 3) return;
+  if (nines.length !== 2) return;
   const [front, back] = [1, 10].map(start => nines.find(s => s.start_hole === start && s.end_hole === start + 8));
   if (!front?.id || !back?.id || front.id === back.id) return;
   if ([front, back].some(s => s.status !== 'final' || s.format !== 'singles'
@@ -16,11 +16,18 @@ function singlesRotation(nines, rows) {
   const fixedSide = ['cardinal', 'silver'].find(side => player(front, side) === player(back, side));
   if (!fixedSide) return;
   const other = fixedSide === 'cardinal' ? 'silver' : 'cardinal';
-  const round = (id, holes) => rows.find(row => id && row.user_id === id && row.holes_played === holes);
-  const anchor = round(player(front, fixedSide), 18);
-  const first = round(player(front, other), 9), last = round(player(back, other), 9);
-  if (!anchor || !first || !last || new Set([anchor.user_id, first.user_id, last.user_id]).size !== 3) return;
-  return { fixedSide, anchor, first, last };
+  const anchor = player(front, fixedSide), first = player(front, other), last = player(back, other);
+  if (!anchor || !first || !last || new Set([anchor, first, last]).size !== 3) return;
+
+  // A confirmed pickup excludes both participants' rounds on this card. Only
+  // the opponent on the other nine can still have an official score here.
+  const round = (id, holes) => rows.find(row => row.user_id === id && row.holes_played === holes);
+  const frontRound = round(first, 9), backRound = round(last, 9);
+  const pickups = nines.filter(s => s.cup_pickup_confirmed === true);
+  if (pickups.length) {
+    if (pickups.length !== 1 || rows.length !== 1 || !(pickups[0] === front ? backRound : frontRound)) return;
+  } else if (rows.length !== 3 || !round(anchor, 18) || !frontRound || !backRound) return;
+  return { fixedSide, anchor, first, last, frontRound, backRound };
 }
 
 // Display only. The official view remains one row per player and match, with
@@ -43,7 +50,7 @@ export function statisticsByOuting({ tournament, matches = [], segments = [], st
     for (const { round_id } of rows) roundUses.set(round_id, (roundUses.get(round_id) ?? 0) + 1);
     // Both cards must exchange the exact same pair. Tee slots and labels can differ.
     const key = JSON.stringify([match.course_id, match.cup_tee_id, easternDay.format(start),
-      card.fixedSide, ...[card.first.user_id, card.last.user_id].sort()]);
+      card.fixedSide, ...[card.first, card.last].sort()]);
     if (!rotations.has(key)) rotations.set(key, []);
     rotations.get(key).push({ ...card, start, rows });
   }
@@ -53,27 +60,27 @@ export function statisticsByOuting({ tournament, matches = [], segments = [], st
   for (const cards of rotations.values()) {
     for (const a of cards) {
       const candidates = cards.filter(b => Math.abs(a.start - b.start) <= singlesWindowMs
-        && a.anchor.user_id !== b.anchor.user_id
-        && a.first.user_id === b.last.user_id && a.last.user_id === b.first.user_id);
+        && a.anchor !== b.anchor && a.first === b.last && a.last === b.first);
       if (candidates.length === 1) partners.set(a, candidates[0]);
     }
   }
 
   const paired = new Set(), outings = [];
   for (const [a, b] of partners) {
-    if (partners.get(b) !== a || paired.has(a.first)) continue;
+    // Each direction represents one golfer. Never borrow the other golfer's
+    // good half or manufacture a row for a picked-up nine.
+    const front = a.frontRound, back = b.backRound;
+    if (partners.get(b) !== a || !front || !back || paired.has(front) || paired.has(back)) continue;
     if ([...a.rows, ...b.rows].some(r => !r.round_id || roundUses.get(r.round_id) !== 1
       || !Number.isInteger(r.gross_total) || !Number.isInteger(r.par_total)
       || r.gross_total < r.holes_played || r.par_total < r.holes_played || r.to_par !== r.gross_total - r.par_total)) continue;
-    for (const [front, back] of [[a.first, b.last], [b.first, a.last]]) {
-      paired.add(front);
-      paired.add(back);
-      outings.push({
-        user_id: front.user_id, tournament_id: tournament.id, round_ids: [front.round_id, back.round_id],
-        holes_played: front.holes_played + back.holes_played, gross_total: front.gross_total + back.gross_total,
-        par_total: front.par_total + back.par_total, to_par: front.to_par + back.to_par,
-      });
-    }
+    paired.add(front);
+    paired.add(back);
+    outings.push({
+      user_id: front.user_id, tournament_id: tournament.id, round_ids: [front.round_id, back.round_id],
+      holes_played: front.holes_played + back.holes_played, gross_total: front.gross_total + back.gross_total,
+      par_total: front.par_total + back.par_total, to_par: front.to_par + back.to_par,
+    });
   }
   return [...statistics.filter(row => !paired.has(row)), ...outings];
 }

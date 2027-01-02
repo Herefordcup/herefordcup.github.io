@@ -31,6 +31,10 @@
 .cup-side-card input:read-only { border-color: #d7d3cc; background: #f3f2ef; font-weight: bold; }
 .cup-side-card [type=submit] { width: 100%; margin-top: 6px; border-color: var(--cardinal, #750014); background: var(--cardinal, #750014); color: #fff; }
 .cup-side-card button:disabled { cursor: default; border-color: #d7d3cc; background: #efeeeb; color: #53575c; }
+.cup-side-card [data-cup-pickup] { border-top: 1px solid var(--line, #d7d3cc); margin-top: 12px; }
+.cup-side-card [data-cup-pickup] p { font-size: .9rem; }
+.cup-side-card [data-cup-pickup] button { width: 100%; }
+.cup-side-card [data-cup-pickup] button:enabled { border-color: currentColor; color: var(--cardinal, #750014); }
 .cup-side-card :is(button, input, select):focus-visible { outline: 2px solid var(--cardinal, #750014); outline-offset: 2px; }
 .cup-side-card [data-cup-progress], .cup-side-card form + p, .cup-side-card [role=status] { font-size: .875rem; }
 .cup-side-card [role=status] { font-weight: 650; }

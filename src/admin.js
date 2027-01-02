@@ -7,6 +7,7 @@ import { onFileHandicap } from './profile-handicap.js?v=weekend-flow-1';
 import { installCompetitionTools, readCompetitionPlayers, readCompetitionSummary } from './competition-hub.js?v=draft-handoff-1';
 import { readWeekendTarget, checkWeekendTarget, openWeekendTarget, verifyRetainedTarget, verifyNativeTarget, pinAdminData, adminCompetitionRoutes, unavailable } from './weekend-admin-target.js?v=skills-result-1';
 import { selectActiveTournament } from './member.js?v=member-role-1';
+import { createTournamentActivation } from './admin-activation.js?v=cup-weekend-2';
 import { isFirstVenueOnly, scrambleLocalStart, scrambleLockReason } from './texas-scramble-planner.js?v=cup-play-1';
 import { isCup2027, allowedCupTee, hasTexasRating, isCupFriday } from './cup-2027-rules.js?v=cup-rules-2027-1';
 import { applyMemberCardVisibility, createMutationGate, easternDateTimeInput, easternDateTimeToIso, filterActiveMemberships, isEditionOrganizer, isPublishedArchive, moveFocusFromFilteredCard, optionalNumber, renameMatchPlanPayload, segmentPlayerFromMembership, segmentPlayerOptions, tournamentCompletionReadiness, tournamentTeamLabel } from './admin-helpers.js?v=competition-2027-1';
@@ -2815,9 +2816,25 @@ async function start() {
       const [actor,allowed] = await Promise.all([getCurrentSession(),isEditionOrganizer(client,edition)]);
       if (actor?.user?.id!==session.user.id || !allowed) throw unavailable();
     }
-    const openCompetition = adminCompetitionRoutes(adminContent,async () => {
+    function competitionTournament() {
       const memberships = globalAdministrator ? adminData.tournaments.map(tournaments=>({status:'active',tournaments})) : playerData.memberships.filter(m=>m.role==='admin');
-      const tournament = competitionEdition ? checkWeekendTarget({edition:competitionEdition},adminData) : selectActiveTournament(memberships);
+      return competitionEdition ? checkWeekendTarget({edition:competitionEdition},adminData) : selectActiveTournament(memberships);
+    }
+    const showActivation = createTournamentActivation(document.querySelector('#tournamentActivation'), {
+      getTournament:competitionTournament, getClient:getSupabase, actor:session.user.id, verifyActor,
+      onVerified(row) {
+        // Refresh only the matching status and Finish choices, never remount a dirty editor.
+        const trip = adminData.tournaments.find(t => t.id === row.id && t.edition_year === row.edition_year);
+        if (trip && ['setup','open','live'].includes(trip.status)) {
+          trip.status = row.status;
+          trip.updated_at = row.updated_at;
+          // A concurrent roster read can have updated trip.status but not the picker.
+          renderTournamentCompletion();
+        }
+      },
+    });
+    const openCompetition = adminCompetitionRoutes(adminContent,async () => {
+      const tournament = competitionTournament();
       return tournament && {userId:session.user.id,tournament,courses:playerData.courses || adminData.courses,client:await getSupabase()};
     },installCompetitionTools,readCompetitionPlayers,refuseRoute,verifyActor);
 
@@ -2891,6 +2908,7 @@ async function start() {
           revealPanel(); nativeControl?.focus(); setMessage(adminStatus,'');
         }
         appliedUrl=href;
+        if (route === 'tournament' || route === 'attention') showActivation(request.signal);
       } catch (error) {if (current()) refuse(error);}
       finally {
         clearTimeout(deadline);

@@ -1,4 +1,4 @@
-// Decode the two RPC contracts at the boundary. The browser never derives a
+// Decode the RPC contracts at the boundary. The browser never derives a
 // handicap, net score, winner or Cup point from the gross entries.
 export const uuid = value => typeof value === 'string' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(value);
 const integer = (value, min, max) => Number.isInteger(value) && value >= min && value <= max;
@@ -7,6 +7,24 @@ const status = value => ['scheduled', 'live', 'final', 'cancelled'].includes(val
 const open = value => value === 'scheduled' || value === 'live';
 const check = good => { if (!good) throw new Error('Unverified scorecard'); };
 const validScore = r => uuid(r?.id) && uuid(r.user_id) && integer(r.hole_number, 1, 18) && integer(r.gross_score, 1, 15);
+
+// Only the server sees both sides' scores. Check the proof against the scope,
+// first-clinch bounds and our own persisted prefix, never against a draft.
+function checkPickup(p, segment, holes, matchStatus, saving) {
+  if (p === undefined) return;
+  const { start_hole: start, end_hole: end } = segment;
+  check(p && typeof p.confirmed === 'boolean' && typeof p.revision === 'string' && /^[a-f0-9]{64}$/.test(p.revision));
+  check([1, 10].includes(start) && end === start + 8 && integer(p.through_hole, start + 4, end - 1));
+  check(integer(p.holes_played, 5, p.through_hole - start + 1) && integer(p.differential, -p.holes_played, p.holes_played));
+  const left = 9 - p.holes_played;
+  check(Math.abs(p.differential) > left && Math.abs(p.differential) <= left + 2);
+  if (saving || !p.confirmed) check(!p.confirmed && open(matchStatus) && open(segment.status));
+  if (segment.status === 'final') check(p.holes_played === segment.holes_played && p.differential === segment.differential);
+  for (let n = start; n <= end; n++) {
+    const count = saving === n ? segment.own.length : holes.get(n).posted.size;
+    check(count === (n <= p.through_hole ? segment.own.length : 0));
+  }
+}
 
 export function decodeCard(data, { tournamentId, matchId, teeId, userId }) {
   check(data?.actor_id === userId && data.tournament_id === tournamentId && data.match_id === matchId && data.tee_id === teeId);
@@ -36,6 +54,7 @@ export function decodeCard(data, { tournamentId, matchId, teeId, userId }) {
       const cell = `${r.user_id}/${r.hole_number}`; check(!coordinates.has(cell)); coordinates.add(cell); scoreIds.add(r.id);
       if (own.some(p => p.user_id === r.user_id)) holes.get(r.hole_number).posted.set(r.user_id, r);
     }
+    checkPickup(s.pickup, segment, holes, data.match_status);
     return segment;
   }).sort((a, b) => a.start_hole - b.start_hole);
   const order = [...holes.values()].sort((a, b) => a.n - b.n);
@@ -43,19 +62,31 @@ export function decodeCard(data, { tournamentId, matchId, teeId, userId }) {
 }
 
 export function unposted(card, hole) {
-  return !!hole && open(card.status) && open(hole.segment.status) && !hole.posted.size;
+  return !!hole && open(card.status) && open(hole.segment.status) && !hole.segment.pickup?.confirmed && !hole.posted.size;
 }
 
-export function decodeReceipt(data, scope, hole, scores, usedIds) {
+function checkReceipt(data, scope, segment) {
   check(data?.actor_id === scope.userId && data.tournament_id === scope.tournamentId && data.match_id === scope.matchId
-    && data.tee_id === scope.teeId && data.segment_id === hole.segment.id && data.side === hole.segment.side && data.hole_number === hole.n);
+    && data.tee_id === scope.teeId && data.segment_id === segment.id);
+  const done = data.completion;
+  check(done && [done.finalized, done.already_final, done.commentary_eligible].every(v => typeof v === 'boolean') && (!done.already_final || done.finalized));
+}
+
+export function decodePickupReceipt(data, scope, segment) {
+  checkReceipt(data, scope, segment);
+  check(segment.pickup?.confirmed === false && data.revision === segment.pickup.revision);
+  return data.completion;
+}
+
+export function decodeReceipt(data, scope, hole, scores, card) {
+  checkReceipt(data, scope, hole.segment);
+  check(data.side === hole.segment.side && data.hole_number === hole.n);
   const expected = new Map(scores.map(r => [r.user_id, r.gross_score])), ids = new Set();
   check(Array.isArray(data.scores) && data.scores.length === expected.size);
   for (const r of data.scores) {
-    check(validScore(r) && !ids.has(r.id) && !usedIds.has(r.id) && r.hole_number === hole.n && expected.get(r.user_id) === r.gross_score);
+    check(validScore(r) && !ids.has(r.id) && !card.scoreIds.has(r.id) && r.hole_number === hole.n && expected.get(r.user_id) === r.gross_score);
     ids.add(r.id); expected.delete(r.user_id);
   }
-  const done = data.completion;
-  check(done && [done.finalized, done.already_final, done.commentary_eligible].every(v => typeof v === 'boolean') && (!done.already_final || done.finalized));
+  checkPickup(data.pickup, hole.segment, card.holes, data.completion.finalized ? 'final' : card.status, hole.n);
   return data;
 }

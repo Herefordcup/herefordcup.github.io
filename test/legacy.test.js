@@ -217,7 +217,7 @@ test('Legacy admin renders final-score reconciliation and blocks an invalid conf
 
 test('Legacy admin cache-busts each changed browser dependency', () => {
   assert.match(adminHtml, /href="admin\.css\?v=compact-scorecard-1"/);
-  assert.match(adminHtml, /src="src\/admin\.js\?v=cup-scoring-1"/);
+  assert.match(adminHtml, /src="src\/admin\.js\?v=cup-weekend-2"/);
   assert.match(adminScript, /from '\.\/supabase\.js\?v=cup-scoring-1'/);
   assert.match(adminScript, /from '\.\/legacy-ledger\.js\?v=legacy-ledger-2'/);
 });
@@ -303,10 +303,10 @@ test('Past Trips cache-busts every changed scorecard dependency', async () => {
   assert.match(pastTripsHtml, /src="src\/past-trips\.js\?v=cup-scoring-1"/);
   assert.match(pastTripsScript, /from '\.\/supabase\.js\?v=cup-scoring-1'/);
   assert.match(pastTripsScript, /from '\.\/legacy\.js\?v=cup-polish-1'/);
-  assert.match(indexHtml, /src="src\/app\.js\?v=cup-scoring-1"/);
+  assert.match(indexHtml, /src="src\/app\.js\?v=cup-weekend-2"/);
   assert.match(appScript, /from '\.\/supabase\.js\?v=cup-scoring-1'/);
   assert.match(appScript, /from '\.\/legacy\.js\?v=cup-polish-1'/);
-  assert.match(portalHtml, /src="src\/portal\.js\?v=cup-scoring-1"/);
+  assert.match(portalHtml, /src="src\/portal\.js\?v=cup-weekend-2"/);
   const portalScript = await readFile(new URL('src/portal.js', root), 'utf8');
   assert.match(portalScript, /from '\.\/supabase\.js\?v=cup-scoring-1'/);
   assert.match(portalScript, /from '\.\/member\.js\?v=member-role-1'/);

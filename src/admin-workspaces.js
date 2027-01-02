@@ -20,7 +20,7 @@ const menus = new Map([
     ['scorecards', 'Scorecards', 'Review a round or correct a submitted hole.'],
     ['players', 'Players & teams', 'Membership requests, team roster and handicaps.'],
     ['rounds', 'Rounds & pairings', 'Match formats, playing groups, courses and tees.'],
-    ['tournament', 'Tournament tools', 'Playing rules, commentary and Past Trips.'],
+    ['tournament', 'Tournament tools', 'Publish pairings, go live, manage rules and results.'],
   ] }],
   ['players', { title: 'Players & teams', items: [
     ['requests', 'Membership requests', 'Review pending players.'],
@@ -137,6 +137,8 @@ function mountAdminWorkspaces(root) {
   shell.append(editionLabel, bar, menu);
   root.prepend(shell); // The original authenticated Admin gate controls this whole subtree.
   const grid = panels.get('rules').closest('.admin-grid');
+  const activation = root.querySelector('#tournamentActivation');
+  const checklist = root.querySelector('[data-competition-slot="attention"]');
   let current;
   const pending = root.querySelector('#pendingMembers');
   function updatePendingCount() {
@@ -162,6 +164,10 @@ function mountAdminWorkspaces(root) {
     }
     root.dataset.adminRoute = route;
     menu.hidden = !group;
+    // One control and one pending decision, whether opened from Tools or the checklist.
+    if (activation && (route === 'tournament' || route === 'attention')) {
+      (route === 'tournament' ? list : checklist).before(activation);
+    }
     bar.hidden = route === 'home';
     label.hidden = Boolean(group);
     attention.hidden = route !== 'home';

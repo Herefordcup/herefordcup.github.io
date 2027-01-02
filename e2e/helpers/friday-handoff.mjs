@@ -322,7 +322,7 @@ export async function publishFromEditor(f,p,recordedSkills) {
     // and independently check the sheet as a golfer who did not publish it.
     const [official,member] = await Promise.all([readFridayEvidence(page,edition),readFridayEvidence(p.member,edition)]);
     const groups = checkFridayEvidence(official,edition,date,expected.groups), sheet = official.readback.sheet;
-    checkFridayReminders(official.matches,await f.read.matchNotices());
+    checkFridayReminders(official.matches,await f.read.matchNotices(),f.rulesLane ? edition : null);
     fact(requests.length===1 && requests[0]===sheet.id && same(member.readback,official.readback) && sheet.draft_version===3,
       'one confirmation produced this exact sheet and golfers see the same saved edition');
     fact(groups.every(g=>g.course_id===expected.ids[g.kind].course_id && g.tee_id===expected.ids[g.kind].tee_id) &&

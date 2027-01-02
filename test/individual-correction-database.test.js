@@ -12,7 +12,8 @@ async function fixture(t, options) {
   t.after(() => f.db.close());
   const organizer = f.bluePartner; // Active tournament organizer, not a global admin or a score submitter.
   await f.as(f.admin, "select public.set_tournament_member_role($1,$2,'admin')", [f.tournament, organizer]);
-  await f.as(f.admin, "update public.tournaments set status='live',starts_on='2099-03-20',ends_on='2099-03-21' where id=$1", [f.tournament]);
+  // Fixture setup only: the browser cannot assign a tournament status directly after 070.
+  await f.db.query("update public.tournaments set status='live',starts_on='2099-03-20',ends_on='2099-03-21' where id=$1", [f.tournament]);
   await f.as(f.admin, `insert into public.legacy_editions(edition_year,venue,destination,status,published)
     values(2099,'Fixture links','Fixture destination','planned',false)`);
   const { id: match } = await f.plan({ backMode: 'individual_scores', outcomeFormat: 'singles' });
@@ -103,7 +104,7 @@ test('publication freezes score, result, standings and audit for both old and ex
   await finish(f);
   await f.as(f.organizer, 'select public.complete_tournament_archive($1)', [f.tournament]);
   for (const status of ['complete', 'archived']) {
-    if (status === 'archived') await f.as(f.admin, "update public.tournaments set status='archived' where id=$1", [f.tournament]);
+    if (status === 'archived') await f.db.query("update public.tournaments set status='archived' where id=$1", [f.tournament]);
     const before = await state(f);
     assert.equal(before.tournament.status, status);
     assert.equal(before.edition.published, true);

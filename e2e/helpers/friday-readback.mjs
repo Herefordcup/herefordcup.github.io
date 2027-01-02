@@ -34,7 +34,7 @@ export function checkFridayEvidence({readback,matches,squads,pairs},edition,date
 
 // Match creation, not the browser clock, determines whether a reminder was due.
 // Never dispatch jobs or read recipient details, subjects or bodies in this check.
-export function checkFridayReminders(matches, jobs) {
+export function checkFridayReminders(matches, jobs, pinehurstId = null) {
   requireFact(Array.isArray(matches) && matches.length>0 && Array.isArray(jobs),'match outbox unavailable');
   const expected=new Map(), seen=new Set();
   for (const match of matches) {
@@ -42,6 +42,19 @@ export function checkFridayReminders(matches, jobs) {
     requireFact(match.id && !seen.has(match.id) && Number.isFinite(start) && Number.isFinite(created),'missing native match time or identity');
     seen.add(match.id);
     if (start>created) expected.set(match.id,start-12*60*60*1000);
+  }
+  if (pinehurstId) {
+    // This journey publishes Friday, March 19, 2027. In Pinehurst a single
+    // previous-evening schedule replaces the per-group email reminders.
+    const nightBefore=Date.parse('2027-03-18T18:00:00-04:00');
+    const planned=matches.some(m=>Date.parse(m.created_at)<nightBefore);
+    requireFact(jobs.length===(planned?1:0),'unexpected number of day notices');
+    if (planned) {
+      const [j]=jobs;
+      requireFact(j.source_type==='itinerary_day' && j.source_id===pinehurstId && j.notification_type==='reminder'
+        && j.status==='queued' && Date.parse(j.scheduled_for)===nightBefore,'wrong day notice or false change');
+    }
+    return;
   }
   for (const job of jobs) {
     requireFact(job.notification_type==='reminder' && job.status==='queued','unexpected schedule change or cancelled reminder on first publication');

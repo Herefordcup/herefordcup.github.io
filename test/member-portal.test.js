@@ -205,7 +205,7 @@ test('scorecard explains standalone gross play and assigned mixed segment scorin
 });
 
 test('mixed segment summaries stack at phone widths', () => {
-  assert.match(html, /href="portal\.css\?v=email-notices-1"/);
+  assert.match(html, /href="portal\.css\?v=cup-weekend-2"/);
   assert.match(portalCss, /@media\(max-width:820px\)[\s\S]*#segmentSummaries\{grid-template-columns:1fr\}/);
 });
 
@@ -271,7 +271,7 @@ test('scorecard setup includes an 18-hole, front-nine, and back-nine selector', 
   assert.match(html, /<option value="front9">Front 9 \(holes 1–9\)<\/option>/);
   assert.match(html, /<option value="back9">Back 9 \(holes 10–18\)<\/option>/);
   assert.match(portalScript, /holeNumbersForRound\(holeRangeSelect\.value, segments\)/);
-  assert.match(html, /src="src\/portal\.js\?v=cup-scoring-1"/);
+  assert.match(html, /src="src\/portal\.js\?v=cup-weekend-2"/);
   assert.match(portalScript, /from '\.\/round-entry\.js\?v=round-holes-1'/);
 });
 
