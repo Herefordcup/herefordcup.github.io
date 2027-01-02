@@ -1,4 +1,4 @@
-import { decodeCard, decodeReceipt, unposted, uuid } from './cup-side-card-model.js?v=cup-play-1';
+import { decodeCard, decodePickupReceipt, decodeReceipt, unposted, uuid } from './cup-side-card-model.js?v=cup-weekend-2';
 import { formatMatchStatus } from './scoring.js';
 
 const el = (tag, text) => {
@@ -10,6 +10,9 @@ const el = (tag, text) => {
 const sideLabel = side => side === 'cardinal' ? 'Blue' : 'White';
 const nineLabel = s => `${s.format === 'fourball' ? 'Best Ball' : 'Singles'} · Holes ${s.start_hole}–${s.end_hole}`;
 const names = players => players.map(p => p.name).join(' & ');
+const pickedUp = h => h.segment.pickup?.confirmed && h.n > h.segment.pickup.through_hole;
+const tail = s => s.pickup.through_hole + 1 === s.end_hole ? `Hole ${s.end_hole}` : `Holes ${s.pickup.through_hole + 1}–${s.end_hole}`;
+const pickupResult = s => formatMatchStatus({ differential: s.differential, holesPlayed: s.holes_played }, 9);
 
 // A read is safe to leave. isBusy() is the write gate; hasDraft() includes
 // entries kept on other holes of this matchup. No drafts survive disposal.
@@ -18,6 +21,8 @@ export function mountCupSideCard(host, { getClient, tournamentId, matchId, teeId
   const header = el('header'), body = el('div'), status = el('p'), progress = el('p'), hint = el('p');
   const selectorLabel = el('label', 'Hole'), select = el('select'), matchup = el('p'), fields = el('div');
   const form = el('form'), group = el('fieldset'), save = el('button', 'Save hole');
+  const pickup = el('div'), pickupNote = el('p'), finish = el('button', 'Pick up remaining holes');
+  pickup.dataset.cupPickup = ''; finish.type = 'button'; pickup.append(pickupNote, finish);
   root.className = 'cup-side-card'; status.setAttribute('role', 'status');
   select.dataset.cupHole = ''; selectorLabel.append(select); refreshButton.type = 'button'; save.type = 'submit';
   save.disabled = true; body.hidden = true;
@@ -45,6 +50,7 @@ export function mountCupSideCard(host, { getClient, tournamentId, matchId, teeId
     heading.textContent = 'Shared scorecard'; matchup.textContent = ''; say(message);
   }
   function optionLabel(h) {
+    if (pickedUp(h)) return `Hole ${h.n} · picked up`;
     const note = h.posted.size === h.segment.own.length ? 'saved' : h.posted.size ? 'incomplete' : uncertain.has(h.key) ? 'check' : drafts.has(h.key) ? 'draft' : '';
     return `Hole ${h.n}${note ? ` · ${note}` : ''}`;
   }
@@ -75,6 +81,18 @@ export function mountCupSideCard(host, { getClient, tournamentId, matchId, teeId
     if (values.size) drafts.set(h.key, values); else drafts.delete(h.key);
     select.selectedOptions[0].textContent = optionLabel(chosen());
     save.disabled = reading || !entry(chosen());
+    drawPickup(chosen().segment);
+  }
+  function pending(s) {
+    return card.order.some(h => h.segment === s && (drafts.has(h.key) || uncertain.has(h.key)));
+  }
+  function drawPickup(s) {
+    if (!s.pickup || s.pickup.confirmed || card.status === 'final') { pickup.remove(); return; }
+    const blocked = pending(s);
+    pickupNote.textContent = blocked ? 'Check unsaved holes on this nine before picking up.'
+      : `Keep scoring for individual stats, or pick up if nobody needs the remaining scores. ${tail(s)} will lock for both sides.`;
+    finish.disabled = reading || writing || blocked;
+    if (!pickup.parentNode) body.append(pickup);
   }
   function drawFields(h) {
     if (renderedKey !== h.key) {
@@ -104,13 +122,21 @@ export function mountCupSideCard(host, { getClient, tournamentId, matchId, teeId
     progress.textContent = `${saved} of ${length} holes saved for ${sideLabel(s.side)}.`;
     if (s.status === 'final' && s.holes_played > 0) {
       progress.textContent += ` ${formatMatchStatus({ differential: s.differential, holesPlayed: s.holes_played }, length)}.`;
+    } else if (s.pickup) {
+      progress.textContent += ` ${pickupResult(s.pickup)}.`;
     }
-    if (uncertain.has(h.key)) hint.textContent = 'Not confirmed. Refresh scores to check this hole.';
+    if (s.pickup?.confirmed) progress.textContent += ` ${tail(s)} picked up.`;
+    form.hidden = Boolean(pickedUp(h));
+    if (pickedUp(h)) hint.textContent = 'No strokes recorded for either side on this hole.';
+    else if (uncertain.has(h.key)) hint.textContent = 'Not confirmed. Refresh scores to check this hole.';
     else if (h.posted.size === s.own.length) hint.textContent = 'Saved and locked. Ask the organizer for a correction.';
     else if (h.posted.size) hint.textContent = 'This hole has an incomplete saved score. Ask the organizer to check it.';
     else if (!unposted(card, h)) hint.textContent = 'This matchup is closed. Scores are read-only.';
     else hint.textContent = s.own.length === 2 ? 'Either partner can save both gross scores. Saved scores lock.' : 'Enter your gross strokes. Saved scores lock.';
-    drawSelector(); drawFields(h); select.disabled = writing; refreshButton.disabled = writing;
+    if (!s.pickup && saved >= 5 && saved < length && unposted(card, h)) {
+      hint.textContent += ' If this nine is decided, refresh scores after both sides save to check for a pickup.';
+    }
+    drawSelector(); drawFields(h); drawPickup(s); select.disabled = writing; refreshButton.disabled = writing;
     body.hidden = false; root.dataset.cupSideCard = '';
   }
   async function readCard(client, token) {
@@ -133,7 +159,7 @@ export function mountCupSideCard(host, { getClient, tournamentId, matchId, teeId
   async function refresh() {
     if (!current() || writing) return;
     const token = ++generation;
-    reading = true; save.disabled = true;
+    reading = true; save.disabled = true; finish.disabled = true;
     if (!card) say('Loading shared scores…');
     try {
       if (!Object.values(scope).every(uuid)) throw new Error();
@@ -143,12 +169,27 @@ export function mountCupSideCard(host, { getClient, tournamentId, matchId, teeId
       if (!fresh || !valid(token)) return;
       const checked = uncertain.has(fresh.holes.get(selected)?.key);
       adopt(fresh); reading = false; display();
-      say(checked ? (chosen().posted.size ? 'Shared scores refreshed. Review the saved entry.' : 'No score is posted for this hole. Check your entries before saving.') : '');
+      if (pickedUp(chosen())) say('Scores refreshed. This hole was picked up for both sides.');
+      else if (checked) say(chosen().posted.size ? 'Shared scores refreshed. Review the saved entry.' : 'No score is posted for this hole. Check your entries before saving.');
+      else say('');
     } catch {
       if (!valid(token)) return;
       reading = false; refreshButton.disabled = false;
       clearCard(uncertain.size ? 'The save still cannot be confirmed. Refresh scores before trying again.' : 'Shared card unavailable. Refresh scores, or ask the organizer to check your matchup and tee.');
     }
+  }
+  function announceFinal(token, message, done) {
+    say(`${message} Match complete.`);
+    // Dispatch while the verified write still owns this card, even if Play
+    // is hidden. Neither the standings read nor the recap should hold it busy.
+    const notify = async (callback, warning) => {
+      if (!callback || !valid(token)) return;
+      try { await callback(done); } catch {
+        if (valid(token)) say(`${message} Match complete; ${warning}.`);
+      }
+    };
+    void notify(onSettled, 'the standings could not be refreshed');
+    if (!done.already_final && done.commentary_eligible) void notify(onComplete, 'the recap is unavailable');
   }
   async function finishMatch(client, token, h, receipt) {
     // The exact receipt locks the score even if the follow-up read or optional
@@ -160,19 +201,54 @@ export function mountCupSideCard(host, { getClient, tournamentId, matchId, teeId
       const readback = fresh.holes.get(h.n);
       if (fresh.status !== 'final' || fresh.segments.some(s => s.status !== 'final') || readback?.key !== h.key ||
         !receipt.scores.every(r => readback.posted.get(r.user_id)?.id === r.id && readback.posted.get(r.user_id).gross_score === r.gross_score)) throw new Error();
-      adopt(fresh); say(`Hole ${h.n} saved. Match complete.`);
-      const done = receipt.completion;
-      // Standings are not a recap. Notify on every verified final receipt, even
-      // if no commentary was requested. Merely reopening a final card does neither.
-      const notify = (callback, warning) => {
-        if (!callback) return;
-        void Promise.resolve().then(() => valid(token) && callback(done)).catch(() => {
-          if (valid(token)) say(`Hole ${h.n} saved. Match complete; ${warning}.`);
-        });
-      };
-      notify(onSettled, 'the standings could not be refreshed');
-      if (!done.already_final && done.commentary_eligible) notify(onComplete, 'the recap is unavailable');
+      adopt(fresh); announceFinal(token, `Hole ${h.n} saved.`, receipt.completion);
     } catch { if (valid(token)) say(`Hole ${h.n} saved. Refresh scores to check the final result.`); }
+  }
+  async function finishNine() {
+    const h = chosen(), s = h?.segment;
+    if (!current() || reading || writing || finish.disabled || !pickup.isConnected || !s?.pickup || s.pickup.confirmed || pending(s)) return;
+    const message = `${tail(s)} picked up.`;
+    const prompt = `${pickupResult(s.pickup)}. Pick up the rest of this nine?\n\n${tail(s)} will lock for both sides. `
+      + 'Confirm only if nobody needs these scores. Incomplete rounds won’t count in Stats.';
+    if (!window.confirm(prompt)) return;
+    const token = ++generation;
+    writing = true; display(); say('Confirming pickup…');
+    let accepted = false;
+    try {
+      const client = await getClient();
+      if (!valid(token)) return;
+      const signedIn = await sameSession(client);
+      if (!valid(token)) return;
+      if (!signedIn) { drafts.clear(); clearCard('The signed-in player changed. Reopen your matchup.'); return; }
+      const reply = await client.rpc('finish_cup_side_nine', { p_tournament_id: tournamentId, p_match_id: matchId,
+        p_segment_id: s.id, p_tee_id: teeId, p_revision: s.pickup.revision });
+      if (!valid(token)) return;
+      if (reply?.error?.code === '42501') { drafts.clear(); clearCard('Scoring access is unavailable. Check with the organizer.'); return; }
+      if (reply?.error?.code === 'P0001') { clearCard('Pickup not accepted. Refresh scores to check this nine.'); return; }
+      if (reply?.error) throw new Error();
+      const done = decodePickupReceipt(reply?.data, scope, s);
+      accepted = true;
+      const fresh = await readCard(client, token);
+      if (!fresh || !valid(token)) return;
+      const readback = fresh.holes.get(h.n), saved = readback?.segment.pickup;
+      if (readback?.key !== h.key || !saved?.confirmed || ['revision', 'through_hole', 'differential', 'holes_played'].some(k => saved[k] !== s.pickup[k])
+          || (done.finalized && (fresh.status !== 'final' || fresh.segments.some(seg => seg.status !== 'final')))) throw new Error();
+      adopt(fresh);
+      selected = card.order.find(editable)?.n ?? h.n;
+      if (done.finalized) announceFinal(token, message, done);
+      else say(`${message} ${pickupResult(saved)}.`);
+    } catch {
+      // Either response could be lost. Don't leave the old offer or any
+      // supposedly unplayed holes actionable until the card is read again.
+      if (valid(token)) clearCard(accepted ? 'Pickup saved. Refresh scores to check the result.' : 'Pickup not confirmed. Refresh scores before trying again.');
+    } finally {
+      writing = false;
+      if (valid(token)) {
+        refreshButton.disabled = false;
+        if (card) display();
+        (card ? select : refreshButton).focus({ preventScroll: true });
+      }
+    }
   }
   async function submit(event) {
     event.preventDefault();
@@ -205,7 +281,8 @@ export function mountCupSideCard(host, { getClient, tournamentId, matchId, teeId
         if (reply.error.code === 'P0001') { say('The save was not accepted. Refresh scores, or ask the organizer to check the matchup setup.'); return; }
         throw new Error();
       }
-      const receipt = decodeReceipt(reply?.data, scope, h, scores, card.scoreIds);
+      const receipt = decodeReceipt(reply?.data, scope, h, scores, card);
+      h.segment.pickup = receipt.pickup;
       for (const r of receipt.scores) { h.posted.set(r.user_id, r); card.scoreIds.add(r.id); }
       uncertain.delete(h.key); drafts.delete(h.key); confirmed = true;
       if (receipt.completion.finalized) { await finishMatch(client, token, h, receipt); return; }
@@ -235,6 +312,7 @@ export function mountCupSideCard(host, { getClient, tournamentId, matchId, teeId
   });
   save.addEventListener('click', event => { if (event.detail > 0 && performance.now() < ignoreRepeatTapUntil) event.preventDefault(); });
   refreshButton.addEventListener('click', refresh);
+  finish.addEventListener('click', finishNine);
   form.addEventListener('submit', submit);
   void refresh();
   return { hasDraft: () => drafts.size > 0, isBusy: () => writing, refresh,

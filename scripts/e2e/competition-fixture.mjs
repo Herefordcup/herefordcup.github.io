@@ -149,7 +149,7 @@ function readbacks(rest, roots, actors) {
     tee: async () => one(await rest('tees', { id: eq(teeId), course_id: eq(courseId), select: '*' }), 'owned tee'),
     holes: () => rest('holes', { tee_id: eq(teeId), select: 'hole_number,stroke_index,par,yardage', order: 'hole_number' }),
     matches: () => tournamentRows('matches', '*', 'id'),
-    matchNotices: () => rest('notification_jobs', { tournament_id:eq(tournamentId), source_type:'eq.match', select:'source_id,notification_type,status,scheduled_for' }),
+    matchNotices: () => rest('notification_jobs', { tournament_id:eq(tournamentId), source_type:'in.(match,itinerary_day)', select:'source_id,source_type,notification_type,status,scheduled_for' }),
     archive: async () => {
       const editions = await rest('legacy_editions', { source_tournament_id: eq(tournamentId), select: '*' });
       if (!editions.length) return { edition: null, results: [] };

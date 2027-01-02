@@ -8,7 +8,7 @@
   <title>Player Portal · Hereford Cup</title>
   <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="styles.css?v=home-standings-1">
-  <link rel="stylesheet" href="portal.css?v=email-notices-1">
+  <link rel="stylesheet" href="portal.css?v=cup-weekend-2">
   <link rel="stylesheet" href="scorecard-edit.css?v=compact-scorecard-1">
   <link rel="stylesheet" href="home.css?v=portal-itinerary-days-1">
   <link rel="stylesheet" href="itinerary-tee-times.css?v=cup-day-links-2">
@@ -230,8 +230,8 @@
               <h2>Notifications</h2>
               <p class="member-card-intro">Choose which updates to receive by email.</p>
               <form id="notificationPreferencesForm" class="notification-preferences-form">
-                <label><input type="checkbox" name="remindersEnabled"> <span><strong>12-hour reminders</strong><small>Matches, golf, dinners, and other activities.</small></span></label>
-                <label><input type="checkbox" name="scheduleUpdatesEnabled"> <span><strong>Schedule changes</strong><small>Immediate changes and cancellations.</small></span></label>
+                <label><input type="checkbox" name="remindersEnabled"> <span><strong data-reminder-title>Schedule reminders</strong><small data-reminder-help>Matches, golf, dinners, and other activities.</small></span></label>
+                <label><input type="checkbox" name="scheduleUpdatesEnabled"> <span><strong>Schedule changes</strong><small data-change-help>Immediate changes and cancellations.</small></span></label>
                 <label data-admin-notification><input type="checkbox" name="newMemberAdminEnabled"> <span><strong>New member alerts</strong><small>For tournament administrators.</small></span></label>
                 <label><input type="checkbox" name="draftPickEmailEnabled"> <span><strong>Draft pick emails</strong><small>Email me when I’m picked, or send my final team roster if I’m a captain.</small></span></label>
                 <div class="notification-preferences-actions"><button class="button" type="submit">Save notification settings</button><span id="notificationPreferencesMessage" role="status"></span></div>
@@ -266,6 +266,6 @@
     </form>
   </dialog>
 
-  <script type="module" src="src/portal.js?v=cup-scoring-1"></script>
+  <script type="module" src="src/portal.js?v=cup-weekend-2"></script>
 </body>
 </html>

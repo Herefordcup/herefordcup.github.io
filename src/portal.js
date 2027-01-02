@@ -3,15 +3,15 @@ import { courseHandicapForTee, scoreIndividualHoleForSegment } from './golf.js?v
 import { formatMatchStatus, matchPoints } from './scoring.js';
 import { allowedCupTee, hasTexasRating, isCupFriday, isCup2027 as uses2027TeeRules } from './cup-2027-rules.js?v=cup-rules-2027-1';
 import { assignedRoundScoringMode, formatSegmentLabel, individualEntryBlockReason, segmentHoleCount } from './formats.js?v=cup-rules-2027-1';
-import { statisticsByOuting, summarizeLeagueStats, summarizePlayerStats } from './stats.js?v=cup-scoring-1';
+import { statisticsByOuting, summarizeLeagueStats, summarizePlayerStats } from './stats.js?v=cup-weekend-2';
 import { matchStrokeRule, playerMatchStrokes } from './match-results.js?v=cup-rules-2027-1';
 import { assertRoundAssignment, holeNumbersForRound, mergePersistedScores, unsavedScoreRows } from './round-entry.js?v=round-holes-1';
 import { commentaryForMatch, formatHomeDate, formatHomeDateRange, formatMatchupPlayers, orderHomeMatches } from './home.js?v=itinerary-1';
 import { renderMemberItinerary } from './member-itinerary.js?v=cup-day-links-1';
 import { installWeekendNext } from './weekend-next.js?v=cup-rosters-1';
 import { installCupTeamRosters } from './cup-team-rosters.js?v=cup-rosters-1';
-import { installCupMatchups } from './cup-matchups.js?v=draft-handoff-1';
-import { initialCupResults, nativeCupPoints, readCupResults } from './cup-standings.js?v=cup-play-1';
+import { installCupMatchups } from './cup-matchups.js?v=cup-weekend-2';
+import { cupPlayerName, initialCupResults, nativeCupPoints, readCupFriday, readCupResults } from './cup-standings.js?v=cup-weekend-2';
 import { readWeekendMatch } from './weekend-next-cards.js?v=cup-play-1';
 import { installCompetitionTools, readCompetitionSummary } from './competition-hub.js?v=draft-handoff-1';
 import { avatarInitials, normalizeProfileInput, playerDisplayName, profileAvatarUrl, validateProfilePhoto } from './profile.js?v=player-name-1';
@@ -450,6 +450,17 @@ function sideVerdict(match, segment) {
     segmentHoleCount({startHole:segment.start_hole, endHole:segment.end_hole}));
 }
 
+function memberMatchStatus(match, assignedStart) {
+  if (match.format !== 'scramble' || match.status !== 'live') return match.status;
+  // 041 locks the tee as 'live' before play. Use the match projection or
+  // Home's verified assignment count; a missing private squad proves nothing.
+  if (match.cup_texas_started === true || assignedStart === true) return 'live';
+  if (match.cup_texas_started === false || assignedStart === false) return 'scheduled';
+  const squad = playerData.scrambleSquads.find(s => s.match_id === match.id);
+  if (squad?.texas_scramble_hole_scores?.some(h => h.id && h.squad_id === squad.id)) return 'live';
+  return cupPlay ? null : 'scheduled';
+}
+
 function renderRecentResults(currentTexas = []) {
   const container = document.querySelector('#recentResults');
   container.replaceChildren();
@@ -459,11 +470,10 @@ function renderRecentResults(currentTexas = []) {
     const squad = squads.get(match.id), players = match.match_players || [], side = players[0]?.team;
     // Other members can see a one-side scramble lineup, not necessarily its private shared scores.
     const oneSide = match.format === 'scramble' && ['cardinal','silver'].includes(side) && players.every(p => p.team === side);
-    if (!squad && !oneSide) return match;
-    const started = scoring.get(match.id) ?? squad?.texas_scramble_hole_scores?.some(h => h.id && h.squad_id === squad.id);
-    const lockedTeeOnly = match.status === 'live' && !started;
-    return { ...match, status: lockedTeeOnly ? 'scheduled' : match.status,
-      teeTimeOnly: lockedTeeOnly && Date.parse(match.starts_at) <= Date.now(),
+    if (!squad && !oneSide && !(cupPlay && match.format === 'scramble')) return match;
+    const status = memberMatchStatus(match,scoring.get(match.id));
+    return { ...match, status,
+      teeTimeOnly: match.status === 'live' && status === 'scheduled' && Date.parse(match.starts_at) <= Date.now(),
       partners: (squad?.texas_scramble_squad_players || players).map(p => p.profiles?.display_name).filter(Boolean).join(' & ') };
   })).slice(0, 6);
   if (!matches.length) {
@@ -473,7 +483,8 @@ function renderRecentResults(currentTexas = []) {
   for (const match of matches) {
     const row = element('article', 'home-result-item');
     const meta = element('div', 'result-meta');
-    const status = match.status === 'live' ? 'LIVE' : match.status === 'final' ? 'FINAL' : match.teeTimeOnly ? 'TEE TIME' : 'UP NEXT';
+    const status = match.status === null ? 'STATUS UNAVAILABLE'
+      : match.status === 'live' ? 'LIVE' : match.status === 'final' ? 'FINAL' : match.teeTimeOnly ? 'TEE TIME' : 'UP NEXT';
     meta.append(element('strong', match.status === 'live' ? 'is-live' : '', resultStatus(match.id,status)));
     const time = element('time', '', formatHomeDate(match.starts_at, { weekday: 'short' }).toUpperCase());
     if (match.starts_at) time.dateTime = match.starts_at;
@@ -523,23 +534,34 @@ function bindCupSkills(view) {
   return () => { if (visibleCupSkills() === view) return refreshCompetitionPoints({ native:true }); };
 }
 
-async function readCupAwards(client, edition, skills, stillCurrent) {
+async function readCupAwards(client, edition, skills, stillCurrent, checkPairs) {
   const totals = () => readCompetitionSummary(client, edition).catch(() => null);
-  if (!skills) return { points:await totals() };
+  if (!skills && !checkPairs) return { points:await totals() };
 
-  // These RPCs have separate database snapshots. Bracket the total with the
-  // contest revisions; if a Save/Reopen crossed it, retry that read just once.
-  const read = () => skills.read().catch(() => null);
-  let sheet = await read();
+  // The immutable publication is read once. Bracket the additive total with
+  // both kinds of verdict: a partner can settle a nine or an organizer can
+  // change a contest while these independent database snapshots are in flight.
+  const readSkills = () => skills?.read().catch(() => null);
+  const [friday, initial] = await Promise.all([
+    checkPairs ? readCupFriday(client,edition).catch(() => null) : undefined, readSkills(),
+  ]);
+  if (!await stillCurrent()) return {};
+  const readPairs = () => friday?.readPairs().catch(() => null);
+  let sheet = initial, pairs = await readPairs();
+  const snapshot = points => ({ points, sheet, friday:friday && { texas:friday.texas, pairs } });
+  const verdict = nine => nine.settled ? Math.sign(nine.differential) : null;
   for (let attempt = 0; attempt < 2 && await stillCurrent(); attempt++) {
     const points = await totals();
-    if (!points || !sheet || !skills.visible() || !await stillCurrent()) return { points, sheet };
-    const next = await read();
-    if (!next || (next.contests.length === sheet.contests.length && next.contests.every((e,i) =>
-      e.id === sheet.contests[i].id && e.revision === sheet.contests[i].revision))) return { points, sheet:next };
-    sheet = next;
+    if (!points || (!sheet && !pairs) || !await stillCurrent()) return snapshot(points);
+    const [next, checked] = await Promise.all([sheet && skills.visible() ? readSkills() : null, pairs ? readPairs() : null]);
+    const sameSkills = !next || (next.contests.length === sheet.contests.length && next.contests.every((e,i) =>
+      e.id === sheet.contests[i].id && e.revision === sheet.contests[i].revision));
+    // Pair rows and nines are in the same verified slot order on each read.
+    const samePairs = !checked || checked.every((card,i) => card.nines.every((n,j) => verdict(n) === verdict(pairs[i].nines[j])));
+    sheet = next; pairs = checked;
+    if (sameSkills && samePairs) return snapshot(points);
   }
-  return { points:null, sheet }; // Still changing: show the known result, not a mismatched score.
+  return snapshot(null); // Still changing: show the known result, not a mismatched score.
 }
 
 function standingsBoard() {
@@ -601,6 +623,7 @@ async function refreshCompetitionPoints({ native = false, settled } = {}) {
   skills?.checking();
   const showSkills = data => { if (skills && visibleCupSkills() === skills) skills.show(data); };
   const checkResults = board && (native || board.pending.size || board.unavailable.size);
+  const checkPairs = checkResults && !cupView.hidden;
   const stillCurrent = async () => {
     if (!current()) return false;
     if (cupPlay && ((await getCurrentSession())?.user?.id !== userId || !cupScope() || standingsBoard() !== board)) throw new Error('Playing account changed');
@@ -614,7 +637,7 @@ async function refreshCompetitionPoints({ native = false, settled } = {}) {
   try {
     const client = await getSupabase();
     if (!await stillCurrent()) return;
-    const [{points, sheet}, results] = await Promise.all([readCupAwards(client,id,skills,stillCurrent),
+    const [{points, sheet, friday}, results] = await Promise.all([readCupAwards(client,id,skills,stillCurrent,checkPairs),
       checkResults ? readCupResults(client,id,board.rows,board.pending).catch(() => null) : null]);
     if (!await stillCurrent()) return;
     showSkills(sheet);
@@ -622,6 +645,7 @@ async function refreshCompetitionPoints({ native = false, settled } = {}) {
     standingsSync = ''; standingsNote = '';
     if (points && (!checkResults || results?.complete)) extraCupPoints = { id, userId, ...points }; else standingsUnavailable();
     if (checkResults) {
+      if (checkPairs) board.friday = friday;
       if (results) {
         board.rows = results.rows; board.unavailable = results.unavailable;
         for (const key of board.pending.keys()) if (!board.unavailable.has(key)) board.pending.delete(key);
@@ -641,6 +665,7 @@ async function refreshCompetitionPoints({ native = false, settled } = {}) {
     if (standingsSync) setSyncStatus(standingsSync, true);
     if (board) {
       board.unavailable = new Set(board.rows.keys());
+      board.friday = null;
       renderCup(); renderRecentResults();
     } else displayCompetitionPoints();
   }
@@ -650,22 +675,49 @@ function renderCup() {
   const matchList = document.querySelector('#cupMatchList');
   matchList.replaceChildren();
   const matches = standingsMatches();
-  if (!matches.length) {
+  const friday = standingsBoard()?.friday;
+  const listing = [...matches,...(friday?.pairs ?? [])];
+  if (friday === null || friday?.pairs === null) {
+    matchList.append(element('p', 'empty-panel', 'Friday pairings unavailable. Reopen Cup to retry.'));
+  } else if (!listing.length) {
     matchList.append(element('p', 'empty-panel', 'Pairings will appear after the administrator publishes them.'));
   }
-  for (const match of matches) {
+  const time = m => m.starts_at ? Date.parse(m.starts_at) : Infinity;
+  listing.sort((a,b) => time(a)-time(b));
+  for (const match of listing) {
     const row = element('article', 'match-list-item');
     const details = element('div');
     details.append(element('strong', '', match.name));
-    details.append(element('small', '', `${match.courses?.name ?? 'Course TBA'} · ${formatName(match.format)}`));
+    if (match.format === 'pair_scramble') {
+      const teeTime = formatHomeDate(match.starts_at, {weekday:'short',hour:'numeric',minute:'2-digit'});
+      details.append(element('small', '', `${teeTime} ET · ${match.course} · ${match.tee} tees`),
+        element('small', '', `Blue: ${match.blue}`), element('small', '', `White: ${match.white}`));
+      for (const n of match.nines) {
+        const result = n.settled ? formatMatchStatus(n,9) : n.started ? 'In play' : 'Scheduled';
+        details.append(element('small', '', `${n.number === 1 ? 'Front 9' : 'Back 9'} · ${result}`));
+      }
+      row.append(details, element('strong', '', match.status.toUpperCase()));
+      matchList.append(row);
+      continue;
+    }
+    // A post-login publication has no cached course or lineup. Only fill the
+    // missing Texas metadata for the exact native card and confirmed slot.
+    const slot = friday?.texas?.get(match.id);
+    const texas = slot && match.format === 'scramble' && slot.course_id === match.course_id
+      && Date.parse(slot.starts_at) === time(match) ? slot : null;
+    details.append(element('small', '', `${match.courses?.name ?? texas?.course_name ?? 'Course TBA'} · ${formatName(match.format)}`));
     for (const segment of match.match_segments) {
       details.append(element('small', '', memberSegmentLabel(segment)));
       const verdict = sideVerdict(match,segment);
       if (verdict) details.append(element('small', '', verdict));
-      const names = (segment.match_segment_players ?? []).map(player => player.profiles?.display_name || 'Player');
+      const names = (segment.match_segment_players ?? []).map(player => cupPlayerName(player.profiles?.display_name));
+      if (texas && !names.length) for (const id of [...texas.blue,...texas.white]) {
+        names.push(cupPlayerName(playerData.players.find(p => p.user_id === id)?.profiles?.display_name));
+      }
       details.append(element('small', '', `Assignments: ${names.join(', ') || 'TBA'}`));
     }
-    row.append(details, element('strong', '', resultStatus(match.id,match.status.toUpperCase())));
+    const status = (cupPlay ? memberMatchStatus(match) : match.status)?.toUpperCase() ?? 'STATUS UNAVAILABLE';
+    row.append(details, element('strong', '', resultStatus(match.id,status)));
     matchList.append(row);
   }
 
@@ -807,6 +859,14 @@ function renderNotificationPreferences() {
   const fields = notificationPreferencesForm.elements;
   const membership = playerData.memberships.find(m => m.tournaments?.id === playerData.tournament?.id && m.status === 'active');
   notificationPreferencesForm.querySelector('[data-admin-notification]').hidden = membership?.role !== 'admin';
+  const daily = uses2027TeeRules(playerData.tournament);
+  notificationPreferencesForm.querySelector('[data-reminder-title]').textContent = daily ? 'Daily schedule' : '12-hour reminders';
+  notificationPreferencesForm.querySelector('[data-reminder-help]').textContent = daily
+    ? 'One email at 6 PM Eastern the night before each trip day, with your tee times and group plans.'
+    : 'Matches, golf, dinners, and other activities.';
+  notificationPreferencesForm.querySelector('[data-change-help]').textContent = daily
+    ? 'Immediate changes and cancellations for your matches and group activities.'
+    : 'Immediate changes and cancellations.';
   fields.remindersEnabled.checked = preferences?.reminders_enabled === true;
   fields.scheduleUpdatesEnabled.checked = preferences?.schedule_updates_enabled === true;
   fields.newMemberAdminEnabled.checked = preferences?.new_member_admin_enabled === true;

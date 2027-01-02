@@ -8,6 +8,9 @@ const root=new URL('../',import.meta.url), rules='cup-rules-2027-1', play='cup-p
 const skills='skills-result-1', notifications='email-notices-1';
 const teeTimes='itinerary-tee-times-1';
 const rosterKey='cup-rosters-1', draftKey='draft-handoff-1';
+const weekend = 'cup-weekend-2';
+const weekendAssets = new Set(['src/admin.js','src/admin-workspaces.js','src/admin-activation.js','src/app.js','src/portal.js',
+  'src/cup-matchups.js','src/cup-side-card.js','src/cup-side-card-model.js','src/cup-standings.js','src/stats.js']);
 const scoringAssets = new Set(['src/admin.js', 'src/app.js', 'src/portal.js', 'src/past-trips.js', 'src/player-access.js',
   'src/trip-results.js', 'src/supabase.js', 'src/scorecard-hole-editor.js', 'src/stats.js',
   'src/admin-scorecard.js', 'src/team-correction-editor.js', 'src/score-correction-state.js']);
@@ -45,17 +48,22 @@ test('all released pages reach the 2027 competition rules without an old cached 
   function fresh(path){
     if(covered.has(path)||path.endsWith('.html'))return;covered.add(path);
     const edges=inbound.get(path);assert.ok(edges?.length,`Missing release asset: ${path}`);
-    const key=scoringAssets.has(path) ? 'cup-scoring-1' : toolsAssets.has(path) ? 'cup-day-links-1' : polishAssets.has(path) ? 'cup-polish-1' : itineraryAssets.has(path) ? 'pinehurst-days-1' : landingAssets.has(path) ? 'pinehurst-weekend-1'
+    const key=weekendAssets.has(path) ? weekend : scoringAssets.has(path) ? 'cup-scoring-1' : toolsAssets.has(path) ? 'cup-day-links-1' : polishAssets.has(path) ? 'cup-polish-1' : itineraryAssets.has(path) ? 'pinehurst-days-1' : landingAssets.has(path) ? 'pinehurst-weekend-1'
       : draftAssets.has(path) ? draftKey : rosterAssets.has(path) ? rosterKey : teeTimeAssets.has(path) ? teeTimes
       : notificationAssets.has(path)?notifications:outcomeAssets.has(path)?skills:matchupAssets.has(path)?play:rules;
     for(const edge of edges){assert.equal(edge.version,key,`${edge.path} must load ${path} at its released version`);fresh(edge.path);}
   }
-  for(const file of [...required,...scoringAssets,...toolsAssets,...polishAssets,...itineraryAssets,...landingAssets,...matchupAssets,...outcomeAssets,...teeTimeAssets,...rosterAssets])fresh(file);
+  for(const file of [...required,...weekendAssets,...scoringAssets,...toolsAssets,...polishAssets,...itineraryAssets,...landingAssets,...matchupAssets,...outcomeAssets,...teeTimeAssets,...rosterAssets])fresh(file);
   const portal=await readFile(new URL('portal.html',root),'utf8');
   const shell=await readFile(new URL('src/cup-matchups.js',root),'utf8');
   assert.ok(portal.includes(`href="cup-matchups.css?v=${play}"`),'Portal loads the matchup-list styles');
   assert.ok(portal.includes(`href="cup-team-rosters.css?v=${rosterKey}"`),'Portal loads the aligned roster styles');
-  assert.ok(shell.includes(`new URL('../cup-side-card.css?v=${play}', import.meta.url)`),'The selected card loads its own versioned styles');
+  assert.ok(shell.includes(`new URL('../cup-side-card.css?v=${weekend}', import.meta.url)`),'The selected card loads its own versioned styles');
+  for (const [page,css] of [['portal','portal'],['admin','portal'],['admin','admin-workspaces'],['index','cup-home']]) {
+    const html = await readFile(new URL(`${page}.html`,root),'utf8');
+    const styleKey = css === 'cup-home' ? 'cup-desktop-1' : weekend;
+    assert.ok(html.includes(`href="${css}.css?v=${styleKey}"`),`${page} loads this release's ${css} styles`);
+  }
   for(const file of ['cup-matchups.css','cup-side-card.css'])assert.ok((await readFile(new URL(file,root),'utf8')).length>0);
 });
 

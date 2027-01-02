@@ -128,10 +128,10 @@ export function installCupMatchups(view, { context, getClient, getSession, nativ
             return sdk.rpc(...args);
           } }, onCardState: controller => { record.controller = controller; } });
       } else if (m.cup_tee_id) {
-        const { mountCupSideCard } = await import('./cup-side-card.js?v=cup-play-1'); if (!current()) return;
+        const { mountCupSideCard } = await import('./cup-side-card.js?v=cup-weekend-2'); if (!current()) return;
         if (!document.querySelector('link[data-cup-side-style]')) {
           const style = document.createElement('link'); style.rel = 'stylesheet'; style.dataset.cupSideStyle = '';
-          style.href = new URL('../cup-side-card.css?v=cup-play-1', import.meta.url).href; document.head.append(style);
+          style.href = new URL('../cup-side-card.css?v=cup-weekend-2', import.meta.url).href; document.head.append(style);
         }
         body.hidden = false;
         record.controller = mountCupSideCard(body, { getClient: () => verifiedClient(scope), userId:scope.userId, tournamentId:scope.tournament.id,

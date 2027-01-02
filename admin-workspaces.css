@@ -13,6 +13,14 @@
 .admin-section-link strong { font-size: 1rem; }
 .admin-section-link small { margin-top: 2px; color: #525a60; font-size: .84rem; line-height: 1.35; }
 .admin-pending-count { color: var(--cardinal); font-weight: 700; }
+#tournamentActivation { max-width: 44rem; margin-bottom: 12px; padding: 12px 14px; border: 1px solid var(--line); border-left: 4px solid var(--cardinal); background: white; overflow-wrap: anywhere; }
+#tournamentActivation h2 { font-size: 1rem; margin: 0; }
+#tournamentActivation p { margin: 6px 0; font-size: .9rem; line-height: 1.4; }
+#tournamentActivation p:empty { display: none; }
+#tournamentActivation div { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; }
+#tournamentActivation button { min-height: 44px; max-width: 100%; padding: 8px 12px; font-size: .9rem; }
+#tournamentActivation button:disabled { cursor: default; opacity: .65; }
+#tournamentActivation button:focus-visible { outline: 2px solid var(--cardinal); outline-offset: 2px; }
 .admin-route-arrow { color: var(--cardinal); font-size: 1.3rem; }
 #adminWorkspaceNav a:focus-visible { outline: 2px solid var(--cardinal); outline-offset: -2px; }
 .admin-tool-picker {

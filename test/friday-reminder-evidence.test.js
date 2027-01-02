@@ -22,3 +22,17 @@ test('Friday release evidence requires one correctly timed queued reminder per f
   assert.throws(()=>check(queued,historic),/Friday evidence:/);
   assert.throws(()=>check([],matches.map(m=>({...m,created_at:null}))),/Friday evidence:/);
 });
+
+test('Pinehurst Friday has one day notice shared by all groups, never another per-match reminder',()=>{
+  const cards=['08:00','08:12'].map((start,i)=>({id:`T${i}`,starts_at:`2027-03-19T${start}:00-04:00`,created_at:'2027-03-18T15:00:00Z'}));
+  const daily={source_id:'pinehurst',source_type:'itinerary_day',notification_type:'reminder',status:'queued',scheduled_for:'2027-03-18T22:00:00Z'};
+  const check=(jobs,native=cards)=>evidence.checkFridayReminders(native,jobs,'pinehurst');
+  assert.doesNotThrow(()=>check([daily]));
+  for(const jobs of [[],[daily,daily],[{...daily,source_id:'other'}],[{...daily,source_type:'match'}],
+    [{...daily,status:'cancelled'}],[{...daily,notification_type:'schedule_change'}],[{...daily,scheduled_for:'2027-03-18T18:00:00Z'}]]) {
+    assert.throws(()=>check(jobs),/Friday evidence:/);
+  }
+  const late=cards.map(c=>({...c,created_at:'2027-03-18T23:00:00Z'}));
+  assert.doesNotThrow(()=>check([],late));
+  assert.throws(()=>check([daily],late),/Friday evidence:/);
+});

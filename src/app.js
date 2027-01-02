@@ -67,18 +67,26 @@ function matchCard(match, index) {
   const card = element('article', 'match-card');
   const matchNumber = element('div', 'match-number assistive', String(index + 1).padStart(2, '0'));
   const segments = match.segments ?? [];
-  const onlySegment = segments.length === 1 ? segments[0] : null;
+  // A paired Scramble keeps the same four golfers for two independent awards.
+  // Other multi-segment cards can change partners or opponents at the turn.
+  const pairs = segments.length === 2 && segments.every(s => s.format === 'pair_scramble');
+  const lineup = segments.length === 1 || pairs ? segments[0] : null;
   const pendingLabel = segments.length > 1 ? 'See segment lineups' : 'Pairing pending';
-  const bluePairing = pairingBlock('TEAM BLUE', onlySegment ? pairingNames(onlySegment.pairings, 'cardinal') : pendingLabel);
-  const whitePairing = pairingBlock('TEAM WHITE', onlySegment ? pairingNames(onlySegment.pairings, 'silver') : pendingLabel, 'silver');
+  const bluePairing = pairingBlock('TEAM BLUE', lineup ? pairingNames(lineup.pairings, 'cardinal') : pendingLabel);
+  const whitePairing = pairingBlock('TEAM WHITE', lineup ? pairingNames(lineup.pairings, 'silver') : pendingLabel, 'silver');
   const status = element('div', 'match-status');
   status.append(element('strong', '', match.name));
-  const context = [formatTime(match.startsAt), match.course, formatName(match.status)]
+  const context = [formatTime(match.startsAt), match.course, pairs && match.tee && `${match.tee} tees`, formatName(match.status)]
     .filter(Boolean)
     .join(' · ');
   status.append(element('small', '', context));
   const segmentResults = element('div', 'segment-results');
   for (const segment of segments) {
+    if (pairs) {
+      const nine = segment.segmentNumber === 1 ? 'Front 9' : 'Back 9';
+      segmentResults.append(element('span', '', `${nine} · ${segmentResultLabel(segment)}`));
+      continue;
+    }
     const details = [
       segments.length > 1 ? `Segment ${segment.segmentNumber}` : '',
       formatName(segment.format),
