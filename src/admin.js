@@ -1,3 +1,4 @@
+import { correctionHold, holdUnconfirmed, newerTexasHole, readAfterConflict, refused, uncertainWrite } from './score-correction-state.js?v=cup-scoring-1';
 import { validateSegments } from './formats.js?v=cup-rules-2027-1';
 import { createCupPlanTee, individualCupNines, newCupPlanEntryError } from './cup-side-plan.js?v=cup-play-1';
 import { createLegacyRoundSetup } from './cup-legacy-setup.js?v=cup-play-1';
@@ -12,8 +13,8 @@ import { applyMemberCardVisibility, createMutationGate, easternDateTimeInput, ea
 import { summarizeLegacyLedger } from './legacy-ledger.js?v=legacy-ledger-2';
 import { deriveSegmentResult, matchStrokeRule } from './match-results.js?v=cup-rules-2027-1';
 import { formatMatchStatus } from './scoring.js';
-import { createScorecardList, readScorecardRounds, sameSubmittedHole } from './admin-scorecard.js?v=compact-scorecard-1';
-import { createCorrectionEditor, isSharedSegment, renderTeamCorrectionAudits, submittedEntries, teamValue } from './team-correction-editor.js?v=compact-scorecard-1';
+import { createScorecardList, readScorecardRounds, sameSubmittedHole } from './admin-scorecard.js?v=cup-scoring-1';
+import { createCorrectionEditor, isSharedSegment, renderTeamCorrectionAudits, submittedEntries, teamValue } from './team-correction-editor.js?v=cup-scoring-1';
 import {
   completeTournamentArchive,
   correctHoleScore,
@@ -48,7 +49,7 @@ import {
   uploadLegacyPhoto,
   updateCommentaryStatus,
   updateCommentaryText,
-} from './supabase.js?v=pinehurst-weekend-1';
+} from './supabase.js?v=cup-scoring-1';
 
 const courseForm = document.querySelector('#courseForm');
 const holesContainer = document.querySelector('#adminHoles');
@@ -2003,7 +2004,8 @@ async function saveSelectedHole(api, payload) {
   const target = openedHole?.target;
   const exact = target && (api === correctHoleScore ? target.kind === 'individual' && target.roundId === payload.roundId
     && target.row.id === payload.expectedScoreId && target.row.hole_number === Number(payload.holeNumber) && !payload.deleteScore
-    : target.kind === payload.targetType && target.row.id === payload.targetId);
+    : target.kind === payload.targetType && target.row.id === payload.targetId
+      && (target.kind !== 'texas_scramble_hole' || target.row.revision === payload.expectedRevision));
   if (!exact || pendingHole || openedHole.sent || !canEditHole(target)) throw new Error('Reopen the submitted hole on the current scorecard.');
   pendingHole = openedHole;
   try {
@@ -2020,17 +2022,18 @@ async function openSelectedHole(entry, trigger) {
   const row = { id, hole_number };
   if (entry.kind === 'match_hole_outcome') row.winner = winner;
   else row.gross_score = gross_score;
-  if (entry.kind === 'texas_scramble_hole') row.tee_shot_player_id = tee_shot_player_id;
+  if (entry.kind === 'texas_scramble_hole') Object.assign(row, { tee_shot_player_id, squad_id: entry.row.squad_id, revision: entry.row.revision });
   const target = { ...entry, row };
   openedHole = { view: scorecardView, target };
   if (!canEditHole(target)) return;
   openingHole = true;
   try {
     if (!holeEditor) {
-      const { createHoleEditor } = await import('./scorecard-hole-editor.js?v=compact-scorecard-1');
+      const { createHoleEditor } = await import('./scorecard-hole-editor.js?v=cup-scoring-1');
       holeEditor = createHoleEditor({ canEdit: canEditHole,
         correctHoleScore: payload => saveSelectedHole(correctHoleScore, payload),
         correctTeamScoreEntry: payload => saveSelectedHole(correctTeamScoreEntry, payload),
+        onStale: (target, isOpen) => refreshTexasConflict(target, openedHole?.view, isOpen),
         async onSaved(target, result) {
           // The modal can reject a mismatched receipt rather than call onSaved.
           // Bind readback to this write without keeping other holes locked.
@@ -2048,6 +2051,49 @@ async function openSelectedHole(entry, trigger) {
   } catch (error) {
     if (sameScorecardView(openedHole?.view, target)) setMessage(resultMessage, `Could not open the hole editor: ${error.message}`, true);
   } finally { openingHole = false; }
+}
+
+function installScoreResult(view, match, latest) {
+  view.detail = latest;
+  match.status = latest.status;
+  updateResultDependents(match);
+  for (const segment of latest.match_segments ?? []) {
+    const stored = match.match_segments?.find(s => s.id === segment.id);
+    if (stored) for (const field of ['status', 'differential', 'holes_played', 'point_value', 'match_stroke_cap']) stored[field] = segment[field];
+  }
+}
+
+// Read-only: no repeat correction, commentary generation or new audit on a conflict.
+async function refreshTexasConflict(target, view, isOpen) {
+  if (!sameScorecardView(view, target)) return;
+  const match = listedScorecardMatch();
+  const version = view.snapshotVersion;
+  const edit = openedHole, userId = session.user.id;
+  // More options stays busy; only the compact editor can close during this read.
+  const current = () => (!isOpen || (isOpen() && openedHole === edit)) && session.user.id === userId
+    && sameScorecardView(view, target) && view.snapshotVersion === version && listedScorecardMatch() === match;
+  const [latest, client] = await Promise.all([loadCorrectionMatch(match.id), getSupabase()]);
+  if (!current()) return;
+  const [actor, allowed] = await Promise.all([getCurrentSession(), isEditionOrganizer(client, match.tournament_id)]);
+  if (!current() || (isOpen && !canEditHole(target))) return;
+  if (!allowed || actor?.user?.id !== userId || latest.id !== match.id || latest.tournament_id !== match.tournament_id
+      || correctionRestriction(latest) || correctionRestriction(listedScorecardMatch())) {
+    holdScorecard(match.id);
+    return;
+  }
+  const entry = submittedEntries(latest).find(e => e.type === target.kind && e.row.id === target.row.id);
+  if (!newerTexasHole(target.row, entry?.row) || !entry.players.some(p => p.user_id === entry.row.tee_shot_player_id)) return;
+  installScoreResult(view, match, latest);
+  view.error = '';
+  renderSubmittedHoles();
+  renderResultSegments(true);
+  if (scorecardHistory.open) {
+    void refreshTeamCorrectionHistory(latest);
+    void refreshResultAuditHistory(match.id).catch(() => {
+      if (current() && view.detail === latest) resultAuditHistory.textContent = 'Close and reopen history to refresh.';
+    });
+  }
+  return entry.row;
 }
 
 // The correction RPC has already committed. A readback, history or recap failure is only a warning.
@@ -2082,16 +2128,13 @@ async function refreshSavedHole(target, result, view, { deletion = false, rpcWar
       team ? null : getSupabase().then(client => readScorecardRounds(client, matchId)),
     ]);
     if (readMatch.id !== matchId || readMatch.tournament_id !== match.tournament_id) throw new Error('Unexpected match in readback');
+    if (target.kind === 'texas_scramble_hole' && !newerTexasHole(target.row, findTeamEntry(readMatch)?.row, result)) {
+      throw new Error('The readback did not include the saved correction');
+    }
     latest = readMatch;
     if (visible()) {
-      view.detail = latest;
       if (rounds) adminData.rounds = [...adminData.rounds.filter(r => r.match_id !== matchId), ...rounds];
-      match.status = latest.status;
-      updateResultDependents(match);
-      for (const segment of latest.match_segments ?? []) {
-        const stored = match.match_segments?.find(s => s.id === segment.id);
-        if (stored) for (const field of ['status', 'differential', 'holes_played', 'point_value', 'match_stroke_cap']) stored[field] = segment[field];
-      }
+      installScoreResult(view, match, latest);
       if (team && !findTeamEntry(latest)) throw new Error('The submitted entry is no longer available');
       if (!team && !deletion && !rounds.some(r => r.id === target.roundId && r.scores.some(s => s.id === result.score?.id))) {
         throw new Error('The submitted score is no longer available');
@@ -2602,7 +2645,7 @@ function setCorrectionBusy(busy) {
 
 scoreCorrectionForm.addEventListener('submit', async event => {
   event.preventDefault();
-  if (savingCorrection || !scoreCorrectionDialog.hasAttribute('open')) return;
+  if (savingCorrection || !scoreCorrectionDialog.hasAttribute('open') || scoreCorrectionForm.querySelector('button[type=submit]').disabled) return;
   const message = document.querySelector('#correctionMessage');
   const matchId = resultMatch.value;
   const match = adminData.matches.find(item => item.id === matchId);
@@ -2617,15 +2660,19 @@ scoreCorrectionForm.addEventListener('submit', async event => {
   }
   const team = correctionEditor.team;
   const view = scorecardView;
-  let committed = false;
+  let committed = false, target, reviewOnly = false, sent = false;
   setCorrectionBusy(true);
   setMessage(message, 'Saving audited correction…');
   try {
-    let target, result, deletion = false;
+    let result, deletion = false;
     if (team) {
-      const { type, row, label } = correctionEditor.entry;
-      target = { matchId, kind: type, row, label };
-      result = await correctTeamScoreEntry(correctionEditor.payload());
+      const { type, row, label, players } = correctionEditor.entry;
+      target = { matchId, kind: type, row, label, players: players?.map(p => ({ id: p.user_id })) };
+      const hold = correctionHold(target);
+      if (hold) { setMessage(message, hold, true); return; }
+      const payload = correctionEditor.payload();
+      sent = true;
+      result = await correctTeamScoreEntry(payload);
     } else {
       const round = adminData.rounds.find(item => item.id === correctionRound.value && item.match_id === matchId);
       if (!round) throw new Error('Select a player round from the chosen match.');
@@ -2647,9 +2694,29 @@ scoreCorrectionForm.addEventListener('submit', async event => {
       if (team) correctionEditor.prepare(currentScorecardMatch(), populateCorrectionRounds(matchId));
     }
   } catch (error) {
-    if (!committed) { setMessage(message, error.message, true); return; }
+    if (!committed) {
+      if (sent && target.kind === 'texas_scramble_hole' && !refused(error)) {
+        reviewOnly = true;
+        if (error?.code === 'HC066') {
+          const conflict = await readAfterConflict(target, t => refreshTexasConflict(t, view));
+          if (conflict.row) correctionEditor.prepare(currentScorecardMatch(), populateCorrectionRounds(matchId));
+          setMessage(message, conflict.message, true);
+        } else {
+          holdUnconfirmed(target);
+          setMessage(message, uncertainWrite, true);
+        }
+      } else setMessage(message, error.message, true);
+      return;
+    }
     if (scorecardView === view) setMessage(resultMessage, `Correction saved and audited. Refresh failed: ${error.message}`, true);
-  } finally { setCorrectionBusy(false); }
+  } finally {
+    setCorrectionBusy(false);
+    if (reviewOnly) {
+      document.querySelector('#correctionReason').value = '';
+      for (const control of scoreCorrectionForm.querySelectorAll('#teamCorrectionFields, #correctionMode, #correctionReason, button[type=submit]')) control.disabled = true;
+      document.querySelector('#closeScoreCorrection').focus();
+    }
+  }
   if (team) document.querySelector('#correctionReason').value = '';
   else scoreCorrectionForm.reset();
   closeScoreCorrectionDialog();

@@ -132,6 +132,9 @@ export async function saveHoleEdit(page, row, rpc, message, expected) {
   if (rpc === 'correct_hole_score') {
     expect(sent).toMatchObject({expected_score_id: row.id, target_round_id: row.round_id,
       target_hole_number: row.hole_number, delete_score: false});
+  } else if (row.squad_id) {
+    expect(row.revision).toBeGreaterThan(0);
+    expect(sent).toMatchObject({target_id: row.id, expected_revision: row.revision});
   } else expect(sent).toMatchObject({target_id: row.id});
   const saved = await reply.json();
   expect(Array.isArray(saved) ? saved : [saved]).toMatchObject([{ id: row.id, hole_number: row.hole_number, ...expected }]);
@@ -175,7 +178,7 @@ async function expectVisibleHistory(page, reason, card) {
 }
 async function saveCorrection(page, { matchId, row, gross, driver, winner, reason }) {
   await saveHoleEdit(page, row, 'correct_team_score_entry', '#resultMessage', winner
-    ? { segment_id: row.segment_id, winner } : { squad_id: row.squad_id, gross_score: gross, tee_shot_player_id: driver });
+    ? { segment_id: row.segment_id, winner } : { squad_id: row.squad_id, revision: row.revision + 1, gross_score: gross, tee_shot_player_id: driver });
   await expect(page.locator('#resultMatch')).toHaveValue(matchId);
   await expectVisibleHistory(page, reason);
 }
@@ -379,13 +382,33 @@ export async function verifyOrganizerCorrections({ browser, baseURL, signIn, fix
       expect(before[0].tee_shot_player_id).not.toBe(before[1].tee_shot_player_id);
       const changes=[0,1].map((i)=>({matchId:squad.matchId,row:before[i],gross:before[i].gross_score+1,driver:before[1-i].tee_shot_player_id,reason:`Signed card check: hole ${i+1}`}));
       await Promise.all([prepareCorrection(panel,changes[0]),prepareCorrection(sibling,changes[1])]);
+      // Keep a third form on the original first-hole gross. Only its drive selection is edited.
+      const held = await adminCtx.newPage();
+      await prepareCorrection(held, { ...changes[0], gross: before[0].gross_score, reason: 'Drive only on the old card' });
       await Promise.all([saveCorrection(panel, changes[0]), saveCorrection(sibling, changes[1])]);
       const rows=await o.holes(squad.id);
-      expect(rows).toEqual(before.map((row,i)=>i<2 ? {...row,gross_score:changes[i].gross,tee_shot_player_id:changes[i].driver,updated_at:rows[i].updated_at} : row));
+      expect(rows).toEqual(before.map((row,i)=>i<2 ? {...row,revision:row.revision+1,gross_score:changes[i].gross,tee_shot_player_id:changes[i].driver,updated_at:rows[i].updated_at} : row));
       expect((await f.readSquads()).find(s=>s.id===squad.id)).toMatchObject({status:'final',gross_total:72,net_score:69,points:3});
       expect((await f.readSegments()).find(s=>s.id===squad.segmentId)).toMatchObject({status:'final',point_value:3});
       const { corrections: audit }=await o.history([squad.matchId]); expect(audit).toHaveLength(2);
       for(const c of changes) expect(audit.find(a=>a.target_id===c.row.id)).toMatchObject({target_type:'texas_scramble_hole',reason:c.reason,corrected_by:o.adminId,before_value:{gross_score:c.row.gross_score,tee_shot_player_id:c.row.tee_shot_player_id},after_value:{gross_score:c.gross,tee_shot_player_id:c.driver}});
+      await test.step('A stale drive-only correction cannot undo the first gross or award another point', async () => {
+        const dialog = held.locator('#holeEditDialog');
+        await expect(dialog.locator('#holeEditGross')).toHaveValue(String(before[0].gross_score));
+        await dialog.locator('#holeEditSave').click();
+        await expect(dialog.locator('#holeEditFeedback')).toContainText(/changed.*not saved.*reopen/i);
+        await expect(dialog.locator('#holeEditSave')).toBeDisabled();
+        await expect(dialog.locator('#holeEditGross')).toHaveValue(String(rows[0].gross_score));
+        expect(await o.holes(squad.id)).toEqual(rows);
+        expect((await o.history([squad.matchId])).corrections).toEqual(audit);
+        expect((await f.readSquads()).find(s => s.id === squad.id)).toMatchObject({gross_total:72, net_score:69, points:3});
+        expect((await f.readSegments()).find(s => s.id === squad.segmentId)).toMatchObject({point_value:3});
+        await dialog.locator('#holeEditCancel').click();
+        const reopened = await openSavedHole(held, rows[0]);
+        await expect(reopened.locator('#holeEditGross')).toHaveValue(String(rows[0].gross_score));
+        await expect(reopened.locator('#holeEditSave')).toBeEnabled();
+        await held.close();
+      });
       // A fresh organizer view must show both concurrent edits under the selected match.
       await goAdmin(panel, 'scorecards');
       await panel.locator('#resultMatch').selectOption(squad.matchId);

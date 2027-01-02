@@ -552,7 +552,7 @@ test('the publishing Admin document opens the new Friday card, then refreshes bo
   const entry=row=>page.locator(`#scorecardHoles button[data-entry-id="${row.hole.id}"]`);
   await open();await expect(entry(one).locator('..')).toContainText('Gross 5 · tee shot: Blue captain');const trigger=await entry(one).elementHandle();
   await tool(page,'attention');const two=await rpc(b,'submit_texas_scramble_hole',squad,2,4,bp);assert.equal(two.hole.submitted_by,b);
-  await rpc(admin,'correct_team_score_entry','texas_scramble_hole',one.hole.id,'Recorded driver and gross checked',3,bp,null);
+  await rpc(admin,'correct_team_score_entry','texas_scramble_hole',one.hole.id,'Recorded driver and gross checked',3,bp,null,one.hole.revision);
   await checklist(page,'scorecard').click();await expect(page.locator('#scorecardHoles button')).toHaveCount(2);
   await expect(entry(one).locator('..')).toContainText('Gross 3 · tee shot: Blue partner');await expect(entry(two).locator('..')).toContainText('Gross 4 · tee shot: Blue partner');
   assert.ok(await trigger.evaluate(n=>n.isConnected));

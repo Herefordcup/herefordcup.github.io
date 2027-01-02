@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { selectActiveTournament } from '../../src/member.js';
 
 // No server or network. Serve the real pages/modules and translate just their SDK
 // transport into queries against the migrated in-memory database as the fixture actor.
@@ -68,6 +69,13 @@ export async function openMixedPage(t, browser, f, user, path, writes) {
   });
   await page.exposeFunction('testRows',async(q,one)=>{
     if(q.table==='matches' && !q.select.includes('*') && q.select.includes('match_segments(')) return resultProjection(read,q.select,q.filters,q.options);
+    if(q.table==='official_round_statistics') {
+      assert.ok(q.select==='*' && !Object.hasOwn(q,'insert'),'expected a read-only statistics query');
+      const tournament=selectActiveTournament(memberships.filter(m=>m.user_id===user));
+      assert.ok(tournament?.id,'statistics require an active tournament');
+      assert.deepEqual(q.filters,{tournament_id:tournament.id});
+      return {data:await read('select * from public.official_round_statistics where tournament_id=$1',[q.filters.tournament_id])};
+    }
     if(q.insert) {
       assert.equal(q.table,'scores','no automatic round creation'); writes.push({name:'scores',user,rows:q.insert});
       await read(`insert into public.scores(user_id,round_id,hole_number,gross_score) select user_id,round_id,hole_number,gross_score

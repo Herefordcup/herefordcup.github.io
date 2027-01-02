@@ -1,4 +1,4 @@
-import { loadLegacyArchive, legacyPhotoUrl } from './supabase.js?v=pinehurst-weekend-1';
+import { loadLegacyArchive, legacyPhotoUrl } from './supabase.js?v=cup-scoring-1';
 import { renderLegacyArchive, renderLegacyPhotos } from './legacy.js?v=cup-polish-1';
 
 const views = document.querySelector('#legacyViews');

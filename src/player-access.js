@@ -9,7 +9,7 @@ import {
   signUpWithEmail,
   validateAuthInput,
   waitForPasswordRecovery,
-} from './supabase.js?v=pinehurst-weekend-1';
+} from './supabase.js?v=cup-scoring-1';
 
 // A single set of controls for both the direct portal and the public sign-in sheet.
 // Membership and all authenticated reads stay in portal.js.

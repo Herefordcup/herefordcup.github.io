@@ -8,6 +8,9 @@ const root=new URL('../',import.meta.url), rules='cup-rules-2027-1', play='cup-p
 const skills='skills-result-1', notifications='email-notices-1';
 const teeTimes='itinerary-tee-times-1';
 const rosterKey='cup-rosters-1', draftKey='draft-handoff-1';
+const scoringAssets = new Set(['src/admin.js', 'src/app.js', 'src/portal.js', 'src/past-trips.js', 'src/player-access.js',
+  'src/trip-results.js', 'src/supabase.js', 'src/scorecard-hole-editor.js', 'src/stats.js',
+  'src/admin-scorecard.js', 'src/team-correction-editor.js', 'src/score-correction-state.js']);
 const toolsAssets = new Set(['src/app.js','src/invitation.js','src/portal.js','src/member-itinerary.js',
   'src/itinerary-tools.js']);
 const polishAssets = new Set(['src/legacy.js','src/trip-results.js','src/past-trips.js']);
@@ -42,12 +45,12 @@ test('all released pages reach the 2027 competition rules without an old cached 
   function fresh(path){
     if(covered.has(path)||path.endsWith('.html'))return;covered.add(path);
     const edges=inbound.get(path);assert.ok(edges?.length,`Missing release asset: ${path}`);
-    const key=toolsAssets.has(path) ? 'cup-day-links-1' : polishAssets.has(path) ? 'cup-polish-1' : itineraryAssets.has(path) ? 'pinehurst-days-1' : landingAssets.has(path) ? 'pinehurst-weekend-1'
+    const key=scoringAssets.has(path) ? 'cup-scoring-1' : toolsAssets.has(path) ? 'cup-day-links-1' : polishAssets.has(path) ? 'cup-polish-1' : itineraryAssets.has(path) ? 'pinehurst-days-1' : landingAssets.has(path) ? 'pinehurst-weekend-1'
       : draftAssets.has(path) ? draftKey : rosterAssets.has(path) ? rosterKey : teeTimeAssets.has(path) ? teeTimes
       : notificationAssets.has(path)?notifications:outcomeAssets.has(path)?skills:matchupAssets.has(path)?play:rules;
     for(const edge of edges){assert.equal(edge.version,key,`${edge.path} must load ${path} at its released version`);fresh(edge.path);}
   }
-  for(const file of [...required,...toolsAssets,...polishAssets,...itineraryAssets,...landingAssets,...matchupAssets,...outcomeAssets,...teeTimeAssets,...rosterAssets])fresh(file);
+  for(const file of [...required,...scoringAssets,...toolsAssets,...polishAssets,...itineraryAssets,...landingAssets,...matchupAssets,...outcomeAssets,...teeTimeAssets,...rosterAssets])fresh(file);
   const portal=await readFile(new URL('portal.html',root),'utf8');
   const shell=await readFile(new URL('src/cup-matchups.js',root),'utf8');
   assert.ok(portal.includes(`href="cup-matchups.css?v=${play}"`),'Portal loads the matchup-list styles');

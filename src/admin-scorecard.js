@@ -1,4 +1,4 @@
-import { submittedEntries, teamValue } from './team-correction-editor.js?v=compact-scorecard-1';
+import { submittedEntries, teamValue } from './team-correction-editor.js?v=cup-scoring-1';
 
 // Refresh just this match's rounds; do not reload the dashboard and discard other editors' drafts.
 export async function readScorecardRounds(client, matchId) {
@@ -38,6 +38,7 @@ export function scorecardGroups(match, rounds) {
 export function sameSubmittedHole(a, b) {
   return Boolean(a && b && a.kind === b.kind && a.matchId === b.matchId && a.roundId === b.roundId
     && a.row.id === b.row.id && a.row.hole_number === b.row.hole_number && a.row.gross_score === b.row.gross_score
+    && (a.kind !== 'texas_scramble_hole' || (a.row.squad_id === b.row.squad_id && a.row.revision === b.row.revision))
     && a.row.tee_shot_player_id === b.row.tee_shot_player_id && a.row.winner === b.row.winner);
 }
 

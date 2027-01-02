@@ -41,12 +41,14 @@ async function one(sql, params = []) {
   assert.equal(rows.length, 1);
   return rows[0];
 }
-async function correct(type, id, reason, { winner = null, gross = null, driver = null }) {
+async function correct(type, id, reason, { winner = null, gross = null, driver = null, revision }) {
   return db.transaction(async tx => {
     await tx.exec('set local role authenticated');
     await tx.query("select set_config('request.jwt.claim.sub', $1, true)", [organizerId]);
-    const { rows: [{ entry }] } = await tx.query('select public.correct_team_score_entry($1, $2, $3, $4, $5, $6) as entry',
-      [type, id, reason, gross, driver, winner]);
+    const args = [type, id, reason, gross, driver, winner];
+    const { rows: [{ entry }] } = type === 'texas_scramble_hole'
+      ? await tx.query('select public.correct_team_score_entry($1,$2,$3,$4,$5,$6,$7) as entry', [...args,revision])
+      : await tx.query('select public.correct_team_score_entry($1,$2,$3,$4,$5,$6) as entry', args);
     const { rows: [{ locked }] } = await tx.query(`select exists (select 1 from pg_locks
       where pid = pg_backend_pid() and locktype = 'advisory' and granted and mode = 'ExclusiveLock' and objsubid = 1
         and ((classid::bigint << 32) | objid::bigint) = hashtextextended($1::text, 0)) as locked`, [tournamentId]);
@@ -86,9 +88,9 @@ const originalSquad = await correctionState(sharedMatch);
 const originalCup = await cupTotals();
 const drivers = squads[3].player_ids;
 const scrambleReason = 'Verified strokes and selected tee shot';
-const savedShared = await correct('texas_scramble_hole', shared.id, scrambleReason, { gross: 3, driver: drivers[0] });
+const savedShared = await correct('texas_scramble_hole', shared.id, scrambleReason, { gross: 3, driver: drivers[0], revision: shared.revision });
 const savedSquad = await correctionState(sharedMatch);
-assert.deepEqual(savedShared, { ...shared, gross_score: 3, tee_shot_player_id: drivers[0], updated_at: savedShared.updated_at });
+assert.deepEqual(savedShared, { ...shared, gross_score: 3, tee_shot_player_id: drivers[0], revision: shared.revision + 1, updated_at: savedShared.updated_at });
 assert.deepEqual(savedSquad.shared_holes.find(hole => hole.id === shared.id), savedShared);
 assert.deepEqual(savedSquad.match, originalSquad.match, 'Do not write the already-final match');
 assert.deepEqual(drivers.map(id => savedSquad.shared_holes.filter(hole => hole.tee_shot_player_id === id).length), [6, 5, 3, 4]);
@@ -102,7 +104,7 @@ assert.equal(points, oldSquad.points + 1);
 assert.deepEqual(await cupTotals(), { blue: originalCup.blue, white: originalCup.white + 1 });
 await checkAudit('texas_scramble_hole', sharedMatch, scrambleReason, shared, savedShared);
 const nextDrive = savedSquad.shared_holes.find(hole => hole.hole_number === 7);
-await assert.rejects(correct('texas_scramble_hole', nextDrive.id, 'Review second tee shot', { gross: 5, driver: drivers[0] }),
+await assert.rejects(correct('texas_scramble_hole', nextDrive.id, 'Review second tee shot', { gross: 5, driver: drivers[0], revision: nextDrive.revision }),
   /would violate the required tee shot minimum/);
 assert.deepEqual(await correctionState(sharedMatch), savedSquad, 'Losing a required contribution must roll back score, results and audit');
 assert.deepEqual(await cupTotals(), { blue: originalCup.blue, white: originalCup.white + 1 });
@@ -211,7 +213,7 @@ for (const status of ['complete', 'archived']) {
   assert.equal((await one('select status from public.tournaments where id = $1', [tournamentId])).status, status);
   for (const [type, id, match, replacement] of [
     ['match_hole_outcome', submitted.id, outcomeMatchId, { winner: 'cardinal' }],
-    ['texas_scramble_hole', shared.id, sharedMatch, { gross: shared.gross_score, driver: shared.tee_shot_player_id }],
+    ['texas_scramble_hole', shared.id, sharedMatch, { gross: shared.gross_score, driver: shared.tee_shot_player_id, revision: savedShared.revision }],
   ]) {
     const before = await correctionState(match);
     await assert.rejects(correct(type, id, 'Review after publication', replacement), /cannot correct team scores.*completed or archived tournament/i);
