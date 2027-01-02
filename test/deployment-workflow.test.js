@@ -100,14 +100,15 @@ test('migration history parser rejects incomplete, divergent, and unexpected his
   const dailySchedule = [...scoringFixes,'068'];
   const fridayPairs = [...dailySchedule,'069'];
   const tournamentActivation = [...fridayPairs,'070'];
-  assert.deepEqual(local, [...tournamentActivation,'071']);
-  for (const partial of [teeTimesRelease,presetTeamsRelease,beforeScoringFixes,versionedTexas,scoringFixes,dailySchedule,fridayPairs,tournamentActivation]) {
+  const pickups = [...tournamentActivation,'071'];
+  assert.deepEqual(local, [...pickups,'072']);
+  for (const partial of [teeTimesRelease,presetTeamsRelease,beforeScoringFixes,versionedTexas,scoringFixes,dailySchedule,fridayPairs,tournamentActivation,pickups]) {
     assert.doesNotThrow(() => verifyMigrationHistory('prefix', listOutput(local, partial), local));
     assert.throws(() => verifyMigrationHistory('complete', listOutput(local, partial), local), /every checked-out migration/);
   }
   assert.throws(() => verifyMigrationHistory('prefix', listOutput(local, [...teeTimesRelease,'065']), local), /valid local migration prefix/);
   assert.throws(() => verifyMigrationHistory('prefix', listOutput(local, [...beforeScoringFixes,'067']), local), /valid local migration prefix/);
-  for (const [older, skipped] of [[scoringFixes,'069'],[dailySchedule,'070'],[fridayPairs,'071']]) {
+  for (const [older, skipped] of [[scoringFixes,'069'],[dailySchedule,'070'],[fridayPairs,'071'],[tournamentActivation,'072']]) {
     assert.throws(() => verifyMigrationHistory('prefix', listOutput(local, [...older,skipped]), local), /valid local migration prefix/);
   }
   assert.doesNotThrow(() => verifyMigrationHistory('prefix', listOutput(local, thursdayNotesRelease), local));
