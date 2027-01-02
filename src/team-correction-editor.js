@@ -1,3 +1,5 @@
+import { correctionHold } from './score-correction-state.js?v=cup-scoring-1';
+
 const SCRAMBLE = 'texas_scramble_hole';
 const OUTCOME = 'match_hole_outcome';
 const winnerLabels = { cardinal: 'Blue', halved: 'Halved', silver: 'White' };
@@ -94,10 +96,11 @@ export function createCorrectionEditor(form) {
     score.disabled = remove.checked;
     score.required = !remove.checked;
     const emptyMessage = team ? 'No shared holes have been submitted for this match.' : 'No player rounds have been submitted for this match.';
-    submit.disabled = team ? !entry : !roundCount;
+    const hold = entry?.type === SCRAMBLE && correctionHold({kind: entry.type, row: entry.row});
+    submit.disabled = team ? !entry || Boolean(hold) : !roundCount;
     entrySelect.disabled = !team || !entries.length;
     field('correctionReason').disabled = submit.disabled;
-    field('correctionMessage').textContent = readError || (submit.disabled ? emptyMessage : '');
+    field('correctionMessage').textContent = readError || hold || (submit.disabled ? emptyMessage : '');
   }
   mode.addEventListener('change', render);
   entrySelect.addEventListener('change', render);
@@ -110,7 +113,8 @@ export function createCorrectionEditor(form) {
       match = selectedMatch;
       roundCount = rounds;
       readError = error;
-      entries = readError ? [] : submittedEntries(match);
+      // Bind the revision that prefilled the form, even if the dashboard updates its ledger.
+      entries = readError ? [] : submittedEntries(match).map(entry => ({ ...entry, row: { ...entry.row } }));
       entrySelect.replaceChildren(...entries.map(({ row, type, label }) => new Option(
         `${label} · ${type === OUTCOME ? winnerLabels[row.winner] : `Gross ${row.gross_score}`}`, row.id,
       )));
@@ -142,7 +146,7 @@ export function createCorrectionEditor(form) {
       const grossScore = Number(gross.value);
       if (!Number.isInteger(grossScore) || grossScore < 1 || grossScore > 30) throw new Error('Enter a team gross score from 1 to 30.');
       if (!entry.players.some(player => player.user_id === driver.value)) throw new Error('Choose a tee-shot player from this squad.');
-      return { ...target, grossScore, teeShotPlayerId: driver.value };
+      return { ...target, grossScore, teeShotPlayerId: driver.value, expectedRevision: entry.row.revision };
     },
   };
 }

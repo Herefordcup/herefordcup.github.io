@@ -6,19 +6,17 @@ const root = new URL('../', import.meta.url);
 const text = path => readFile(new URL(path, root), 'utf8');
 
 test('each entrypoint is versioned while unchanged scoring imports retain their release key', async () => {
-  const key = 'compact-scorecard-1';
   const entryKey = 'cup-play-1';
-  const dataKey = 'pinehurst-weekend-1';
+  const dataKey = 'cup-scoring-1';
   const draftKey = 'draft-handoff-1';
   for (const [page, entry] of [['index', 'app'], ['portal', 'portal'], ['admin', 'admin'], ['past-trips', 'past-trips']]) {
     const [html, js] = await Promise.all([text(`${page}.html`), text(`src/${entry}.js`)]);
     const featurePage = ['portal','admin'].includes(page);
 
     const usesTeeTimes = page === 'index' || page === 'portal';
-    const pageKey = usesTeeTimes ? 'cup-day-links-1' : page === 'past-trips' ? 'cup-polish-1' : dataKey;
-    assert.ok(html.includes(`src="src/${entry}.js?v=${pageKey}"`), `${page} loads this release's entrypoint`);
+    assert.ok(html.includes(`src="src/${entry}.js?v=${dataKey}"`), `${page} loads this release's entrypoint`);
     if (usesTeeTimes) assert.ok(html.includes('href="itinerary-tee-times.css?v=cup-day-links-2"'), 'both itinerary pages load the flexible tee-time columns');
-    if (page === 'portal') assert.ok(js.includes(`from './member-itinerary.js?v=${pageKey}'`), 'Portal loads the grouped itinerary module');
+    if (page === 'portal') assert.ok(js.includes(`from './member-itinerary.js?v=cup-day-links-1'`), 'Portal loads the grouped itinerary module');
     if (featurePage) {
       assert.ok(js.includes(`from './competition-hub.js?v=${draftKey}'`));
       assert.ok(html.includes('href="competition-tools.css?v=competition-2027-1"'), 'shared scoring styles are unchanged');
@@ -28,7 +26,7 @@ test('each entrypoint is versioned while unchanged scoring imports retain their 
   const admin = await text('src/admin.js');
   assert.ok(admin.includes("from './admin-helpers.js?v=competition-2027-1'"));
   for (const name of ['team-correction-editor', 'texas-scramble-planner', 'match-results']) {
-    const version = name === 'texas-scramble-planner' ? entryKey : name === 'match-results' ? 'cup-rules-2027-1' : key;
+    const version = name === 'texas-scramble-planner' ? entryKey : name === 'match-results' ? 'cup-rules-2027-1' : dataKey;
     assert.ok(admin.includes(`from './${name}.js?v=${version}'`), `Admin loads this release's ${name}`);
   }
 });

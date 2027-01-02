@@ -1,7 +1,7 @@
 import { formatMatchStatus } from './scoring.js';
 import { formatHomeDate, formatHomeDateRange, formatItineraryTime, formatPublicPoints, groupPublicSchedule, hasPublishedPublicPairings } from './home.js?v=itinerary-1';
 import { teeTimeColumn, firstItineraryStart } from './itinerary-tee-times.js?v=itinerary-tee-times-1';
-import { loadLegacyArchive, loadPublicTournamentPreview } from './supabase.js?v=pinehurst-weekend-1';
+import { loadLegacyArchive, loadPublicTournamentPreview } from './supabase.js?v=cup-scoring-1';
 import { renderLegacyWinners } from './legacy.js?v=cup-polish-1';
 import { firstCompetition, renderInvitation, tick } from './invitation.js?v=cup-day-links-1';
 import { addDirections, dayTools } from './itinerary-tools.js?v=cup-day-links-1';
@@ -441,10 +441,10 @@ document.addEventListener('click', async event => {
   link.setAttribute('aria-busy','true');
   try {
     if (link.hasAttribute('data-player')) {
-      const {openPlayerAccess} = await import('./player-access.js?v=pinehurst-weekend-1');
+      const {openPlayerAccess} = await import('./player-access.js?v=cup-scoring-1');
       if (await openPlayerAccess(document.querySelector('#signInPanel'))) return;
     } else {
-      const {openPastTrips} = await import('./trip-results.js?v=cup-polish-1');
+      const {openPastTrips} = await import('./trip-results.js?v=cup-scoring-1');
       if (openPastTrips(historyYears,link.dataset.year)) return;
     }
   } catch { /* Use the full page if the optional sheet cannot load. */ }

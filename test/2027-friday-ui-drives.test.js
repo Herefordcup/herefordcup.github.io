@@ -17,7 +17,7 @@ test('a golfer can submit a fifth selected drive and an organizer can credit a s
   const players=members.map(({user_id,team,profiles})=>({user_id,team,profiles,tournament_id:edition,status:'active',role:user_id===partner?'admin':'player'}));
   match.match_players=match.match_segments[0].match_segment_players=squad.texas_scramble_squad_players=members;
   match.match_segments[0].end_hole=18; Object.assign(squad.texas_scramble_sessions,{end_hole:18,required_tee_shots:4});
-  const score=(n,driver)=>({id:uuid(700+n),squad_id:squad.id,hole_number:n,gross_score:4,tee_shot_player_id:driver,submitted_by:golfer});
+  const score=(n,driver)=>({id:uuid(700+n),squad_id:squad.id,hole_number:n,gross_score:4,tee_shot_player_id:driver,submitted_by:golfer,revision:3});
   const scores=squad.texas_scramble_hole_scores=[1,2,3,4,6].map(n=>score(n,n===6?partner:golfer));
   const writes=[];
   async function open(actor,role) {
@@ -63,8 +63,8 @@ test('a golfer can submit a fifth selected drive and an organizer can credit a s
       const row=score(p.holeNumber,p.teeShotPlayerId); scores.push(row); writes.push(row.id); return {hole:row,finalized:false};
     });
     await page.exposeFunction('correctFixture',p=>{
-      assert.equal(role,'admin');assert.deepEqual(p,{targetType:'texas_scramble_hole',targetId:uuid(706),reason:'Checked the sixth tee shot',grossScore:4,teeShotPlayerId:golfer});
-      const row=scores.find(s=>s.id===p.targetId); row.tee_shot_player_id=p.teeShotPlayerId; writes.push(row.id); return row;
+      assert.equal(role,'admin');assert.deepEqual(p,{targetType:'texas_scramble_hole',targetId:uuid(706),expectedRevision:3,reason:'Checked the sixth tee shot',grossScore:4,teeShotPlayerId:golfer});
+      const row=scores.find(s=>s.id===p.targetId); row.tee_shot_player_id=p.teeShotPlayerId; row.revision++; writes.push(row.id); return row;
     });
     await page.exposeFunction('rpcFixture',(name,args)=>{
       if(name==='get_captain_draft') return {data:{...draft,roster:players.map(p=>({id:p.user_id,name:p.profiles.display_name,team:p.team}))}};

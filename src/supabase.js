@@ -588,8 +588,12 @@ export async function submitMatchHoleOutcome({ segmentId, holeNumber, winner }) 
   return data;
 }
 
-export async function correctTeamScoreEntry({ targetType, targetId, reason, grossScore = null, teeShotPlayerId = null, winner = null }) {
-  const supabase = await getSupabase();
+export async function correctTeamScoreEntry({ targetType, targetId, reason, grossScore = null, teeShotPlayerId = null, winner = null, expectedRevision }, supabaseClient) {
+  const texas = targetType === 'texas_scramble_hole';
+  if (texas && (!Number.isSafeInteger(expectedRevision) || expectedRevision < 1)) {
+    throw new Error('Refresh the scorecard before editing this hole.');
+  }
+  const supabase = supabaseClient ?? await getSupabase();
   const { data, error } = await supabase.rpc('correct_team_score_entry', {
     target_type: targetType,
     target_id: targetId,
@@ -597,8 +601,13 @@ export async function correctTeamScoreEntry({ targetType, targetId, reason, gros
     replacement_gross_score: grossScore === null ? null : Number(grossScore),
     replacement_tee_shot_player_id: teeShotPlayerId,
     replacement_winner: winner,
+    ...(texas ? { expected_revision: expectedRevision } : {}),
   });
   if (error) throw error;
+  if (texas && (data?.id !== targetId || data.revision !== expectedRevision + 1
+      || data.gross_score !== Number(grossScore) || data.tee_shot_player_id !== teeShotPlayerId)) {
+    throw new Error('Could not confirm this correction. Refresh the scorecard before editing again.');
+  }
   return data;
 }
 

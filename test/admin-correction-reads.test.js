@@ -1,6 +1,25 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { correctHoleScore, loadCorrectionMatch, loadTeamCorrectionAudits } from '../src/supabase.js';
+import { correctHoleScore, correctTeamScoreEntry, loadCorrectionMatch, loadTeamCorrectionAudits } from '../src/supabase.js';
+
+test('Texas writes carry the opened revision; missing or wrong receipts cannot authorize another correction', async () => {
+  const change={targetType:'texas_scramble_hole',targetId:'h',reason:' Signed card ',grossScore:6,teeShotPlayerId:'partner'};
+  const receipt={id:'h',revision:5,gross_score:6,tee_shot_player_id:'partner'};
+  const calls=[];
+  const api={rpc:async (name,params)=>{calls.push([name,params]);return {data:receipt};}};
+  for (const expectedRevision of [undefined,null,0,1.5,'4']) {
+    await assert.rejects(correctTeamScoreEntry({...change,expectedRevision},api),/refresh/i);
+  }
+  assert.equal(calls.length,0);
+  assert.deepEqual(await correctTeamScoreEntry({...change,expectedRevision:4},api),receipt);
+  assert.deepEqual(calls,[['correct_team_score_entry',{target_type:'texas_scramble_hole',target_id:'h',target_reason:'Signed card',
+    replacement_gross_score:6,replacement_tee_shot_player_id:'partner',replacement_winner:null,expected_revision:4}]]);
+  for(const wrong of [{id:'other'},{revision:4},{revision:6},{gross_score:5},{tee_shot_player_id:'other'}]) {
+    await assert.rejects(correctTeamScoreEntry({...change,expectedRevision:4},{rpc:async()=>({data:{...receipt,...wrong}})}),/refresh/i);
+  }
+  await correctTeamScoreEntry({targetType:'match_hole_outcome',targetId:'winner',reason:'Confirmed',winner:'halved'},api);
+  assert.equal(Object.hasOwn(calls[1][1],'expected_revision'),false);
+});
 
 // A local PostgREST query recorder. No network or hosted credentials are needed.
 function reader(resolve) {

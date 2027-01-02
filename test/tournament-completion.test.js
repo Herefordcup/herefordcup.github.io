@@ -132,9 +132,9 @@ test('administrator completion requires an exact typed confirmation and refreshe
   assert.match(adminScript, /confirmation !== completionPhrase\(tournament\)/);
   assert.match(adminScript, /await completeTournamentArchive\(tournament\.id\)/);
 
-  assert.match(html, /src\/admin\.js\?v=pinehurst-weekend-1/);
+  assert.match(html, /src\/admin\.js\?v=cup-scoring-1/);
   assert.match(adminScript, /admin-helpers\.js\?v=competition-2027-1/);
-  assert.match(adminScript, /supabase\.js\?v=pinehurst-weekend-1/);
+  assert.match(adminScript, /supabase\.js\?v=cup-scoring-1/);
 });
 
 test('completed replay needs an actual published archive for exactly this edition', () => {

@@ -1,4 +1,4 @@
-import { loadLegacyArchive } from './supabase.js?v=pinehurst-weekend-1';
+import { loadLegacyArchive } from './supabase.js?v=cup-scoring-1';
 import {
   initialEdition,
   tripRecord,

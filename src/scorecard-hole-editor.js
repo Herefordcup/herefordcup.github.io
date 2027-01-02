@@ -1,12 +1,8 @@
-// All editor factories in this page share the hold; a page refresh reads the scorecard anew.
-const rowsNeedingRefresh = new Set();
-const uncertainWrite = 'This correction might have saved. Refresh the page and check this hole before trying again.';
-// A business-rule RAISE, invalid parameter/input, or integrity constraint rejects the transaction.
-const refusalCodes = new Set(['P0001', '22023', '22P02', '23502', '23503', '23505', '23514']);
+import { correctionHold, holdUnconfirmed, readAfterConflict, refused, uncertainWrite } from './score-correction-state.js?v=cup-scoring-1';
 
 // The caller resolves the row from its authorized scorecard. No match, player,
 // hole, or row ID is ever taken from the form on submit.
-export function createHoleEditor({ canEdit, correctHoleScore, correctTeamScoreEntry, onSaved, notify }) {
+export function createHoleEditor({ canEdit, correctHoleScore, correctTeamScoreEntry, onSaved, onStale, notify }) {
   let active = null;
 
   function open(source, trigger) {
@@ -17,7 +13,6 @@ export function createHoleEditor({ canEdit, correctHoleScore, correctTeamScoreEn
     if (!individual && !scramble && !outcome) return false;
     if (individual && (!source.roundId || (source.row.round_id && source.row.round_id !== source.roundId))) return false;
     const target = { ...source, row: { ...source.row }, players: (source.players ?? []).map(({id,name}) => ({id,name})) };
-    const rowKey = `${target.kind}:${target.row.id}`;
     const winners = { cardinal: 'Blue', halved: 'Halved', silver: 'White' };
     const isWinner = value => Object.prototype.hasOwnProperty.call(winners, value);
     if (scramble && !target.players.some(p => p.id === target.row.tee_shot_player_id)) return false;
@@ -40,9 +35,9 @@ export function createHoleEditor({ canEdit, correctHoleScore, correctTeamScoreEn
     const gross = el('holeEditGross'), reason = el('holeEditReason'), feedback = el('holeEditFeedback');
     const form = dialog.querySelector('form');
     const cancel = el('holeEditCancel');
-    const showRefreshRequired = () => {
+    const showRefreshRequired = (message = uncertainWrite) => {
       for (const control of form.elements) control.disabled = control !== cancel;
-      feedback.textContent = uncertainWrite;
+      feedback.textContent = message;
       cancel.focus();
     };
     el('holeEditTitle').textContent = `Edit hole ${hole}`;
@@ -85,7 +80,7 @@ export function createHoleEditor({ canEdit, correctHoleScore, correctTeamScoreEn
     dialog.addEventListener('cancel', e => { e.preventDefault(); close(); });
     form.addEventListener('submit', async e => {
       e.preventDefault();
-      if (busy || active !== dialog || rowsNeedingRefresh.has(rowKey)) return;
+      if (busy || active !== dialog || correctionHold(target)) return;
       const why = reason.value.trim(), strokes = gross.valueAsNumber;
       if (canEdit(target) !== true) { feedback.textContent = 'This score is no longer editable. Close this editor and refresh the card.'; return; }
       if (!outcome && (!Number.isInteger(strokes) || strokes < 1 || strokes > max)) { feedback.textContent = `Enter a whole score from 1 to ${max}.`; gross.focus(); return; }
@@ -106,16 +101,28 @@ export function createHoleEditor({ canEdit, correctHoleScore, correctTeamScoreEn
           result = await correctHoleScore({ roundId: target.roundId, holeNumber: hole, expectedScoreId:target.row.id, grossScore: strokes, reason: why, deleteScore: false });
         } else {
           result = await correctTeamScoreEntry({ targetType: target.kind, targetId: target.row.id, reason: why,
-            ...(scramble ? {grossScore:strokes,teeShotPlayerId:driver.value} : {winner:winner.value}) });
+            ...(scramble ? {grossScore:strokes,teeShotPlayerId:driver.value,expectedRevision:target.row.revision} : {winner:winner.value}) });
         }
       } catch (error) {
         busy = false; form.removeAttribute('aria-busy');
-        if (refusalCodes.has(error?.code) && typeof error.message === 'string' && error.message.trim()) {
+        if (scramble && error?.code === 'HC066') {
+          showRefreshRequired('This hole changed. Your edit was not saved. Checking the scorecard…');
+          // Cancel stays available during the read. The host must check this dialog before installing its reply.
+          const isOpen = () => active === dialog && dialog.isConnected && dialog.hasAttribute('open');
+          const { row, message } = await readAfterConflict(target, t => onStale?.(t, isOpen));
+          if (!isOpen()) return;
+          if (row) {
+            gross.value = row.gross_score;
+            driver.value = row.tee_shot_player_id;
+            reason.value = '';
+          }
+          feedback.textContent = message;
+        } else if (refused(error)) {
           for (const control of form.elements) control.disabled = false;
           setFields();
           feedback.textContent = error.message;
         } else {
-          rowsNeedingRefresh.add(rowKey);
+          holdUnconfirmed(target);
           showRefreshRequired();
         }
         return;
@@ -125,9 +132,10 @@ export function createHoleEditor({ canEdit, correctHoleScore, correctTeamScoreEn
       const sameRow = saved?.id === target.row.id && Number(saved.hole_number) === hole
         && (!individual || saved.round_id === target.roundId)
         && (!target.row.squad_id || saved.squad_id === target.row.squad_id)
+        && (!scramble || (saved.revision === target.row.revision + 1 && saved.gross_score === strokes && saved.tee_shot_player_id === driver.value))
         && (!target.row.segment_id || saved.segment_id === target.row.segment_id);
       if (!sameRow) {
-        rowsNeedingRefresh.add(rowKey);
+        holdUnconfirmed(target);
         busy = false; close();
         notify?.(`Could not confirm the saved hole. ${uncertainWrite}`, true, target);
         return;
@@ -163,7 +171,8 @@ export function createHoleEditor({ canEdit, correctHoleScore, correctTeamScoreEn
         else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
       });
     }
-    if (rowsNeedingRefresh.has(rowKey)) showRefreshRequired();
+    const hold = correctionHold(target);
+    if (hold) showRefreshRequired(hold);
     else (outcome ? winner : gross).focus();
     return true;
   }

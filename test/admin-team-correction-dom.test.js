@@ -34,7 +34,7 @@ function makeSquad(matchId, label, driver) {
       user_id, squad_id: squadId, playing_order: i + 1, profiles: { display_name: `Player ${user_id}` },
     })),
     texas_scramble_hole_scores: [7, 2].map(hole_number => ({
-      id: `${squadId}-hole-${hole_number}`, squad_id: squadId, hole_number, gross_score: 4, tee_shot_player_id: driver,
+      id: `${squadId}-hole-${hole_number}`, squad_id: squadId, hole_number, revision: 5, gross_score: 4, tee_shot_player_id: driver,
     })),
   };
 }
@@ -59,13 +59,15 @@ async function openAdmin(t, data = organizerData(), overrides = {}, probeEditor 
     readRounds: (_table, _fields, _column, id) => data.rounds.filter(round => round.match_id === id),
     loadMembershipRosterData: () => ({ tournaments: data.tournaments, memberships: data.memberships }),
     loadMatchResultAudits: () => [], loadTeamCorrectionAudits: () => [],
+    is_tournament_admin: ({ target_tournament_id }) => ({ data: target_tournament_id === 'cup' }),
     loadCorrectionMatch: id => ({ ...data.matches.find(match => match.id === id),
       correctionSquads: data.scrambleSessions.flatMap(s => s.texas_scramble_squads).filter(s => s.match_id === id),
     }),
     ...overrides,
   };
-  const page = await browser.newPage();
+  const page = await browser.newPage({ serviceWorkers: 'block' });
   t.after(() => page.close());
+  await page.context().setOffline(true);
   await page.exposeFunction('organizerTestApi', (name, ...args) => {
     calls.push([name, ...args]);
     assert.ok(api[name], `Unexpected API call: ${name}`);
@@ -81,7 +83,10 @@ async function openAdmin(t, data = organizerData(), overrides = {}, probeEditor 
       });` });
     }
     if (pathname === '/src/supabase.js') {
-      const body = apiStub.replace(/^export const getSupabase = .*$/m, `export const getSupabase = async () => ({
+      const body = apiStub.replace(/^export const correctTeamScoreEntry = .*$/m, `export const correctTeamScoreEntry = async args => {
+        const r = await window.organizerTestApi('correctTeamScoreEntry', args); if (r?.error) throw r.error; return r;
+      };`).replace(/^export const getSupabase = .*$/m, `export const getSupabase = async () => ({
+        rpc: (method, payload) => window.organizerTestApi(method, payload),
         from: table => ({select: fields => ({eq: async (column, id) => ({data: await window.organizerTestApi('readRounds', table, fields, column, id)})})})
       });`);
       return route.fulfill({ contentType: 'text/javascript', body });
@@ -235,7 +240,7 @@ test('an unconfirmed correction receipt never freezes Edit on a different hole',
   await expect.poll(() => page.evaluate(() => window.holeProbe?.target.row.hole_number)).toBe(2);
   await page.evaluate(async () => {
     const { target, callbacks } = holeProbe;
-    const receipt = await callbacks.correctTeamScoreEntry({ targetType: target.kind, targetId: target.row.id, grossScore: 3, teeShotPlayerId: 'alex', reason: 'Verified' });
+    const receipt = await callbacks.correctTeamScoreEntry({ targetType: target.kind, targetId: target.row.id, expectedRevision: target.row.revision, grossScore: 3, teeShotPlayerId: 'alex', reason: 'Verified' });
     if (receipt.id === target.row.id) throw new Error('Test must exercise an unconfirmed return');
     // The sheet must NOT apply a mismatched receipt with onSaved or retry it.
     callbacks.notify('Could not confirm the saved hole.', true, target);
@@ -269,7 +274,7 @@ test('submitted shared edits bind their own driver or winner and stop when tourn
     loadPlayerData: () => ({ profile: { role: 'player' }, memberships: data.memberships }),
     correctTeamScoreEntry: ({ targetId, grossScore, teeShotPlayerId }) => {
       const row = data.scrambleSessions[0].texas_scramble_squads[1].texas_scramble_hole_scores.find(h => h.id === targetId);
-      return Object.assign(row, { gross_score: grossScore, tee_shot_player_id: teeShotPlayerId });
+      return Object.assign(row, { gross_score: grossScore, tee_shot_player_id: teeShotPlayerId, revision: row.revision + 1 });
     },
   }, true);
   const picker = page.locator('#resultMatch');
@@ -278,12 +283,12 @@ test('submitted shared edits bind their own driver or winner and stop when tourn
   await button.click();
   await expect.poll(() => page.evaluate(() => window.editorOpens)).toBe(1);
   const snap = await page.evaluate(() => holeProbe.target);
-  assert.deepEqual(Object.keys(snap.row).sort(), ['gross_score', 'hole_number', 'id', 'tee_shot_player_id']);
+  assert.deepEqual(Object.keys(snap.row).sort(), ['gross_score', 'hole_number', 'id', 'revision', 'squad_id', 'tee_shot_player_id']);
   assert.deepEqual([snap.kind, snap.matchId, snap.row.id, snap.players], ['texas_scramble_hole', 'white', 'white-squad-hole-7',
     [{ id: 'wren', name: 'Player wren' }, { id: 'wren-partner', name: 'Player wren-partner' }]]);
   await page.evaluate(async () => {
     const { target, callbacks } = holeProbe;
-    const saved = await callbacks.correctTeamScoreEntry({ targetType: target.kind, targetId: target.row.id, grossScore: 6, teeShotPlayerId: 'wren-partner', reason: 'Verified' });
+    const saved = await callbacks.correctTeamScoreEntry({ targetType: target.kind, targetId: target.row.id, expectedRevision: target.row.revision, grossScore: 6, teeShotPlayerId: 'wren-partner', reason: 'Verified' });
     await callbacks.onSaved(target, saved);
     callbacks.notify('Hole 7 corrected.', false, target);
   });
@@ -431,6 +436,151 @@ test('a mixed match preserves the round and shared entry choices when switching 
   await expect(page.locator('#teamCorrectionEntry')).toHaveValue('mixed-second');
 });
 
+for (const more of [false, true]) test(`Texas ${more ? 'More options' : 'Edit'} refuses an older drive change, then reopens at the saved gross`, async t => {
+  const data = organizerData();
+  const row = data.scrambleSessions[0].texas_scramble_squads[0].texas_scramble_hole_scores[0];
+  const writes = [];
+  const { page, calls } = await openAdmin(t, data, {
+    correctTeamScoreEntry: p => {
+      writes.push(p);
+      if (p.expectedRevision !== row.revision) return { error: { code: 'HC066', message: 'This hole changed.' } };
+      return Object.assign(row, { gross_score: p.grossScore, tee_shot_player_id: p.teeShotPlayerId, revision: row.revision + 1 });
+    },
+  });
+  await page.setViewportSize({ width: 360, height: 640 });
+  await page.selectOption('#resultMatch', 'blue');
+  const edit = page.locator(`[data-entry-id="${row.id}"][data-edit-hole]`);
+  const open = async () => {
+    if (!more) return edit.click();
+    await reveal(page, '#scorecardMore');
+    await page.click('#openScoreCorrection');
+    await page.selectOption('#teamCorrectionEntry', row.id);
+  };
+  const gross = page.locator(more ? '#teamCorrectionGross' : '#holeEditGross');
+  const driver = page.locator(more ? '#teamCorrectionDriver' : '#holeEditDriver');
+  const reason = page.locator(more ? '#correctionReason' : '#holeEditReason');
+  const save = page.locator(more ? '#scoreCorrectionForm button[type=submit]' : '#holeEditSave');
+  const close = page.locator(more ? '#closeScoreCorrection' : '#holeEditCancel');
+  await open();
+  await expect(gross).toHaveValue('4');
+  await driver.selectOption('alex-partner');
+  await reason.fill('Only the drive');
+  Object.assign(row, { gross_score: 6, revision: 6 }); // A different organizer saved first.
+  await save.click();
+  await expect(page.locator(more ? '#correctionMessage' : '#holeEditFeedback')).toContainText(/changed.*not saved.*reopen/i);
+  await expect(gross).toHaveValue('6');
+  if (more) await expect(page.locator('#teamCorrectionEntry option:checked')).toContainText('Gross 6');
+  await expect(driver).toHaveValue('alex');
+  await expect(save).toBeDisabled();
+  await save.evaluate(button => button.form.requestSubmit());
+  await close.click();
+  await expect(edit.locator('..')).toContainText('Gross 6');
+  assert.equal(writes.length, 1);
+  assert.equal(calls.some(([name]) => name === 'generateMatchCommentary'), false);
+  await open();
+  await expect(gross).toHaveValue('6');
+  await expect(reason).toHaveValue('');
+  await driver.selectOption('alex-partner');
+  await reason.fill('Verified after refresh');
+  await save.click();
+  await expect(page.locator('#resultMessage')).toContainText(/corrected|saved and audited/i);
+  await expect(edit.locator('..')).toContainText('Gross 6 · tee shot: Player alex-partner');
+  assert.deepEqual(writes.map(p => [p.targetId, p.expectedRevision, p.grossScore]), [[row.id, 5, 4], [row.id, 6, 6]]);
+});
+
+for (const closed of [false, true]) test(`Admin: cancelling a Texas conflict discards a late ${closed ? 'closed-edition reply' : 'snapshot'} after another correction`, async t => {
+  const data = organizerData(), match = data.matches[0], squad = data.scrambleSessions[0].texas_scramble_squads[0];
+  const [first, other] = squad.texas_scramble_hole_scores;
+  const segment = Object.assign(match.match_segments[0], { status: 'final', differential: 1, holes_played: 9, point_value: 2 });
+  match.match_segments.push({ ...makeSegment(match.id, 'foursomes'), id: 'manual', start_hole: 10, end_hole: 18 });
+  const delay = deferred();
+  let held;
+  const { page, calls } = await openAdmin(t, data, {
+    loadCorrectionMatch: async id => {
+      assert.equal(id, match.id);
+      const snapshot = structuredClone({ ...match, correctionSquads: [squad] });
+      if (first.revision === 6 && !held) {
+        held = snapshot;
+        if (closed) snapshot.tournaments = { status: 'complete' };
+        await delay.promise;
+      }
+      return snapshot;
+    },
+    correctTeamScoreEntry: p => {
+      const row = squad.texas_scramble_hole_scores.find(r => r.id === p.targetId);
+      if (p.expectedRevision !== row.revision) return { error: { code: 'HC066' } };
+      segment.point_value = 3;
+      return Object.assign(row, { gross_score: p.grossScore, tee_shot_player_id: p.teeShotPlayerId, revision: row.revision + 1 });
+    },
+  });
+  // Observe the real editor's bound revision and the adapter settling, not just the Node binding returning.
+  await page.route('**/src/scorecard-hole-editor.js?*', route => route.fulfill({ contentType: 'text/javascript', body: `
+    import { createHoleEditor as real } from './scorecard-hole-editor.js';
+    export function createHoleEditor(options) {
+      const editor = real({ ...options, onStale(...args) {
+        window.conflictState = 'pending';
+        return options.onStale(...args).finally(() => { window.conflictState = 'settled'; });
+      }});
+      return { open(target, trigger) { window.openedRevision = target.row.revision; return editor.open(target, trigger); } };
+    }` }));
+  await page.selectOption('#resultMatch', match.id);
+  const edit = row => page.locator(`button[data-edit-hole][data-entry-id="${row.id}"]`);
+  await expect(edit(first)).toBeVisible();
+  await page.locator('[data-segment-id="manual"] [name=differential]').fill('-2');
+  await edit(first).click();
+  await page.selectOption('#holeEditDriver', 'alex-partner');
+  await page.fill('#holeEditReason', 'Check drive');
+  Object.assign(first, { gross_score: 5, revision: 6 });
+  await page.click('#holeEditSave');
+  await expect.poll(() => held?.match_segments[0].point_value).toBe(2);
+  await expect(page.locator('#holeEditFeedback')).toContainText(/not saved.*checking/i);
+  await expect(page.locator('#holeEditSave')).toBeDisabled();
+  await page.click('#holeEditCancel');
+  await edit(other).click();
+  await page.fill('#holeEditGross', '3');
+  await page.selectOption('#holeEditDriver', 'alex-partner');
+  await page.fill('#holeEditReason', 'Verified second hole');
+  await page.click('#holeEditSave');
+  await expect(page.locator('#resultMessage')).toHaveText('Hole 2 corrected.');
+  const state = () => page.locator('#selectedScorecard').evaluate(card => ({
+    score: card.querySelector('[data-edit-hole][data-hole="2"]')?.previousElementSibling.textContent,
+    points: card.querySelector('#resultSegmentRows strong')?.textContent,
+    draft: card.querySelector('[data-segment-id="manual"] [name=differential]')?.value,
+  }));
+  const saved = { score: 'Gross 3 · tee shot: Player alex-partner', points: 'Blue earns 3 Cup points', draft: '-2' };
+  assert.deepEqual(await state(), saved);
+  assert.equal(await page.evaluate(() => window.conflictState), 'pending');
+  delay.resolve();
+  await page.waitForFunction(() => window.conflictState === 'settled');
+  assert.deepEqual(await state(), saved);
+  await edit(other).click();
+  await expect(page.locator('#holeEditGross')).toHaveValue('3');
+  assert.equal(await page.evaluate(() => window.openedRevision), 6);
+  await page.click('#holeEditCancel');
+  assert.deepEqual(calls.filter(([op]) => op === 'correctTeamScoreEntry').map(([,p]) => [p.targetId, p.expectedRevision]), [[first.id, 5], [other.id, 5]]);
+});
+
+test('a lost Texas reply in More options also blocks the compact Edit for that hole alone', async t => {
+  const data = organizerData();
+  const { page, calls } = await openAdmin(t, data, {
+    correctTeamScoreEntry: () => ({ error: { code: '', message: 'Failed to fetch' } }),
+  });
+  await editMatch(page, 'white');
+  await page.fill('#teamCorrectionGross', '6');
+  await page.fill('#correctionReason', 'Checked strokes');
+  await page.click('#scoreCorrectionForm button[type=submit]');
+  await expect(page.locator('#correctionMessage')).toContainText(/might have saved.*refresh/i);
+  await expect(page.locator('#scoreCorrectionForm button[type=submit]')).toBeDisabled();
+  await page.click('#closeScoreCorrection');
+  await page.click('button[data-entry-id="white-squad-hole-2"]');
+  await expect(page.locator('#holeEditSave')).toBeDisabled();
+  await expect(page.locator('#holeEditFeedback')).toContainText(/might have saved/i);
+  await page.click('#holeEditCancel');
+  await page.click('button[data-entry-id="white-squad-hole-7"]');
+  await expect(page.locator('#holeEditSave')).toBeEnabled();
+  assert.equal(calls.filter(([op]) => op === 'correctTeamScoreEntry').length, 1);
+});
+
 test('a scramble correction saves once, reloads the exact result and selected hole, and shows persisted history', async t => {
   const data = organizerData();
   const audits = [];
@@ -444,12 +594,12 @@ test('a scramble correction saves once, reloads the exact result and selected ho
   const { page, calls } = await openAdmin(t, data, {
     correctTeamScoreEntry: payload => {
       const before = { ...row };
-      Object.assign(row, { gross_score: payload.grossScore, tee_shot_player_id: payload.teeShotPlayerId });
+      Object.assign(row, { gross_score: payload.grossScore, tee_shot_player_id: payload.teeShotPlayerId, revision: row.revision + 1 });
       const saved = { ...row };
       audits.push({ match_id: match.id, target_type: payload.targetType, target_id: row.id, before_value: before, after_value: saved,
         reason: payload.reason, corrected_at: '2027-03-01T14:00:00Z', profiles: { display_name: 'Morgan' } });
       // The authoritative read can already include a subsequent organizer's correction.
-      row.gross_score = 6;
+      row.gross_score = 6; row.revision++;
       segment.point_value = 3;
       return saved;
     },
@@ -474,7 +624,7 @@ test('a scramble correction saves once, reloads the exact result and selected ho
   await expect(history).toContainText('Morgan');
   assert.equal(await history.locator('signed').count(), 0);
   assert.deepEqual(calls.filter(([name]) => name === 'correctTeamScoreEntry'), [['correctTeamScoreEntry', {
-    targetType: 'texas_scramble_hole', targetId: row.id, reason, grossScore: 5, teeShotPlayerId: 'wren-partner',
+    targetType: 'texas_scramble_hole', targetId: row.id, reason, expectedRevision: 5, grossScore: 5, teeShotPlayerId: 'wren-partner',
   }]]);
   assert.equal(calls.some(([name]) => name === 'correctHoleScore'), false);
   assert.deepEqual(calls.filter(([name]) => name === 'loadCorrectionMatch').map(([, id]) => id), ['white', 'white']);

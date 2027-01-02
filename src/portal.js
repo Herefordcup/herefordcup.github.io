@@ -1,8 +1,9 @@
+import { newerTexasHole } from './score-correction-state.js?v=cup-scoring-1';
 import { courseHandicapForTee, scoreIndividualHoleForSegment } from './golf.js?v=cup-rules-2027-1';
 import { formatMatchStatus, matchPoints } from './scoring.js';
 import { allowedCupTee, hasTexasRating, isCupFriday, isCup2027 as uses2027TeeRules } from './cup-2027-rules.js?v=cup-rules-2027-1';
 import { assignedRoundScoringMode, formatSegmentLabel, individualEntryBlockReason, segmentHoleCount } from './formats.js?v=cup-rules-2027-1';
-import { summarizeLeagueStats, summarizePlayerStats } from './stats.js';
+import { statisticsByOuting, summarizeLeagueStats, summarizePlayerStats } from './stats.js?v=cup-scoring-1';
 import { matchStrokeRule, playerMatchStrokes } from './match-results.js?v=cup-rules-2027-1';
 import { assertRoundAssignment, holeNumbersForRound, mergePersistedScores, unsavedScoreRows } from './round-entry.js?v=round-holes-1';
 import { commentaryForMatch, formatHomeDate, formatHomeDateRange, formatMatchupPlayers, orderHomeMatches } from './home.js?v=itinerary-1';
@@ -43,8 +44,8 @@ import {
   submitMatchHoleOutcome,
   submitTexasScrambleHole,
   uploadProfilePhoto,
-} from './supabase.js?v=pinehurst-weekend-1';
-import { connectPlayerAccess } from './player-access.js?v=pinehurst-weekend-1';
+} from './supabase.js?v=cup-scoring-1';
+import { connectPlayerAccess } from './player-access.js?v=cup-scoring-1';
 
 const authView = document.querySelector('#authView');
 const accessPendingView = document.querySelector('#accessPendingView');
@@ -400,7 +401,6 @@ function renderHomeSummary() {
   renderProfileAvatar();
   renderProfileHandicap();
   renderHomeTeam(membership);
-  document.querySelector('#homeRounds').textContent = summarizePlayerStats(playerData.statistics, session.user.id).rounds;
   const start = formatHomeDate(tournament?.starts_on, { year: 'numeric' });
   document.querySelector('#homeTournamentMeta').textContent = start
     ? `${start} · Your schedule, matches, and Cup standing.`
@@ -689,8 +689,10 @@ function appendStat(container, label, value) {
 }
 
 function renderStats() {
-  const league = summarizeLeagueStats(playerData.statistics);
-  const mine = summarizePlayerStats(playerData.statistics, session.user.id);
+  const outings = statisticsByOuting(playerData);
+  const league = summarizeLeagueStats(outings);
+  const mine = summarizePlayerStats(outings, session.user.id);
+  document.querySelector('#homeRounds').textContent = mine.rounds;
   const leagueContainer = document.querySelector('#leagueStats');
   const playerContainer = document.querySelector('#playerStats');
   const homePlayerContainer = document.querySelector('#homePlayerStats');
@@ -708,6 +710,7 @@ function renderStats() {
   appendStat(homePlayerContainer, 'OFFICIAL ROUNDS', mine.rounds);
   appendStat(homePlayerContainer, 'HOLES', mine.holes);
   appendStat(homePlayerContainer, 'BEST TO PAR', mine.bestToPar);
+  renderPlayers(outings);
 }
 
 let teamRead = 0;
@@ -746,12 +749,12 @@ async function refreshVisibleTeams() {
   } catch { /* Keep the last snapshot on transport failure; the next visit retries. */ }
 }
 
-function renderPlayers() {
+function renderPlayers(outings = statisticsByOuting(playerData)) {
   const container = document.querySelector('#playersList');
   const memberships = playerData.players.map(row => ({ ...row,
     profiles: { ...row.profiles, handicap_index: onFileHandicap(row.profiles) },
   }));
-  const players = playerDirectoryEntries(memberships, playerData.statistics);
+  const players = playerDirectoryEntries(memberships, outings);
   container.replaceChildren();
   if (!players.length) {
     container.append(element('p', 'empty-panel', 'Players will appear when the roster is published.'));
@@ -819,7 +822,6 @@ function renderMemberHome() {
   renderRecentResults();
   renderCup();
   renderStats();
-  renderPlayers();
   renderRules();
   renderNotificationPreferences();
   showMemberView('home');
@@ -936,7 +938,8 @@ async function submitHoleCorrection(payload, individual) {
   const matchesTarget = individual
     ? target.kind === 'individual' && payload.roundId === target.roundId && payload.expectedScoreId === target.row.id
       && Number(payload.holeNumber) === Number(target.row.hole_number) && !payload.deleteScore
-    : target.kind !== 'individual' && payload.targetType === target.kind && payload.targetId === target.row.id;
+    : target.kind !== 'individual' && payload.targetType === target.kind && payload.targetId === target.row.id
+      && (target.kind !== 'texas_scramble_hole' || payload.expectedRevision === target.row.revision);
   if (!matchesTarget) throw new Error('The correction target changed. Reopen the hole.');
   if (context.submitted) throw new Error('This correction has already been submitted.');
   context.submitted = true;
@@ -994,17 +997,28 @@ async function refreshCorrectedRecap(match, segments) {
   } catch (error) { return `Recap refresh failed: ${error.message}`; }
 }
 
-async function onHoleCorrectionSaved(target, result) {
-  // The write already committed. Keep its returned value even if a later read
-  // is offline; never report a failed correction or retry the mutation here.
+async function refreshCorrectedHole(target, result, isOpen) {
+  // A conflict is read-only. Only a confirmed write can update the ledger offline.
+  const conflict = !result && target.kind === 'texas_scramble_hole';
+  const context = openCorrection, userId = session.user.id;
   const local = readbackRow(playerData, target);
+  const current = () => isOpen() && context === openCorrection && onOpenedCard(target) && context.trigger.isConnected
+    && session.user.id === userId && canEditHole(target) && readbackRow(playerData, target) === local
+    && local?.squad_id === target.row.squad_id && local?.revision === target.row.revision;
+  if (conflict && (!current() || !await readEditableTournament(editableTournamentId) || !current())) return;
   const saved = target.kind === 'individual' ? result?.score : result;
   if (local && saved?.id === local.id) Object.assign(local, saved);
   let fresh;
-  try { fresh = await loadPlayerData(session.user.id); }
+  try { fresh = await loadPlayerData(userId); }
   catch (error) {
+    if (conflict) return; // No confirmed change to redraw; the dialog handles the failed read.
     if (matchSelect.value === target.matchId) redrawCorrectedCard();
     return `Scorecard and standings refresh failed: ${error.message}. Reload to see the latest result.`;
+  }
+  if (conflict) {
+    if (!current()) return;
+    const actor = await getCurrentSession();
+    if (!current() || actor?.user?.id !== userId) return;
   }
   const tournamentId = playerData.tournament?.id;
   if (!tournamentId || fresh.tournament?.id !== tournamentId || !hasCorrectionRole(fresh)) {
@@ -1020,6 +1034,15 @@ async function onHoleCorrectionSaved(target, result) {
     playerData.assignments = playerData.assignments.filter(item => item !== assignment);
     if (matchSelect.value === target.matchId) removeHoleEdits();
     return 'This assigned card is no longer available.';
+  }
+  if (target.kind === 'texas_scramble_hole') {
+    const squad = fresh.scrambleSquads.find(s => s.match_id === target.matchId && s.id === target.row.squad_id);
+    const row = readbackRow(fresh, target);
+    if (!newerTexasHole(target.row, row, saved) || !squad?.texas_scramble_squad_players.some(p => p.user_id === session.user.id)
+        || !squad.texas_scramble_squad_players.some(p => p.user_id === row.tee_shot_player_id)) {
+      if (matchSelect.value === target.matchId) redrawCorrectedCard();
+      return 'Refresh the card to verify the latest team score.';
+    }
   }
   Object.assign(assignment.matches, match, { match_handicaps: freshAssignment.matches.match_handicaps ?? [] });
   const segmentIds = new Set([...playerData.segments, ...fresh.segments].filter(sameMatch).map(row => row.id));
@@ -1040,6 +1063,7 @@ async function onHoleCorrectionSaved(target, result) {
   renderRecentResults();
   renderStats();
   if (matchSelect.value === target.matchId) redrawCorrectedCard();
+  if (conflict) return readbackRow(fresh, target);
   if (!readbackRow(fresh, target)) return 'The submitted entry is no longer available on this card.';
   return refreshCorrectedRecap(match, fresh.segments.filter(sameMatch));
 }
@@ -1057,17 +1081,19 @@ function appendHoleEdit(row, target) {
     const version = cardVersion;
     if (!canEditHole(target)) return;
     try {
-      const { createHoleEditor } = await import('./scorecard-hole-editor.js?v=compact-scorecard-1');
+      const { createHoleEditor } = await import('./scorecard-hole-editor.js?v=cup-scoring-1');
       if (version !== cardVersion || !button.isConnected || !canEditHole(target)) return;
       const latest = submittedHoleTarget(target.kind, Number(target.row.hole_number), target.row.segment_id);
-      openCorrection = { target: latest, trigger: button, version };
+      openCorrection = { target: { ...latest, row: { ...latest.row } }, trigger: button, version };
       holeEditor ??= createHoleEditor({
         canEdit: (t = openCorrection?.target) => onOpenedCard(t) && canEditHole(openCorrection.target),
         correctHoleScore: payload => submitHoleCorrection(payload, true),
         correctTeamScoreEntry: payload => submitHoleCorrection(payload, false),
-        onSaved: onHoleCorrectionSaved, notify: notifyHoleCorrection,
+        onSaved: refreshCorrectedHole,
+        onStale: (target, isOpen) => refreshCorrectedHole(target, undefined, isOpen),
+        notify: notifyHoleCorrection,
       });
-      holeEditor.open({ ...latest, row: { ...latest.row } }, button);
+      holeEditor.open(openCorrection.target, button);
     } catch (error) {
       if (version === cardVersion) showMessage(`Could not open the submitted hole: ${error.message}`, true);
     }
