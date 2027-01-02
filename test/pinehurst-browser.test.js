@@ -426,6 +426,45 @@ test('high-density phones download just the intermediate Pinehurst artwork, keep
   }
 });
 
+test('Pinehurst landscape reaches both desktop edges without shifting the title or cropping the flag', async t => {
+  for (const now of ['2027-02-01T12:00:00Z','2027-03-20T14:00:00Z']) {
+    const page = await open(t, {width:2345, now});
+    await expect(page.locator(now.startsWith('2027-02') ? '#intro' : '#nextTee')).toBeVisible();
+    await page.locator('#heroScene').evaluate(img => img.decode());
+    for (const width of [2345, 2000, 1440, 3440, 2732, 2731]) {
+      await page.setViewportSize({ width, height: 1050 });
+      const banner = await page.locator('#hero').boundingBox();
+      const left = await page.locator('.headwrap').boundingBox();
+      const title = await page.locator('.herowrap').boundingBox();
+      assert.equal(banner.width, width, `banner should span ${width}px`);
+      assert.equal(title.x, left.x, 'the page grid should not shrink a second time in the banner');
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth),width);
+      // A full-width box can still have a transparent mask or an empty background.
+      const strip = await page.screenshot({clip:{x:0, y:Math.floor(banner.y+banner.height*0.62),width,height:3}});
+      const edges = await page.evaluate(async data => {
+        const img = new Image(); img.src = `data:image/png;base64,${data}`; await img.decode();
+        const canvas = document.createElement('canvas'); canvas.width = img.width; canvas.height = img.height;
+        const ctx=canvas.getContext('2d'); ctx.drawImage(img,0,0);
+        const paper = getComputedStyle(document.body).backgroundColor.match(/\d+/g).map(Number);
+        return [0,img.width-1].map(x=>ctx.getImageData(x,1,1,1).data.slice(0,3).some((v,i)=>Math.abs(v-paper[i])>8));
+      },strip.toString('base64'));
+      assert.deepEqual(edges,[true,true], `painted edges at ${width}px`);
+      const { framing, sunTop } = await page.locator('#heroScene').evaluate(img => {
+        const s=getComputedStyle(img), box=img.getBoundingClientRect();
+        // In the original artwork the sun starts at row 179, the pennant at 303 and the pole ends at 844.
+        const scale=Math.max(box.width/2100,box.height/1064);
+        const offset=(box.height-1064*scale)*parseFloat(s.objectPosition.split(' ')[1])/100;
+        return {
+          framing: s.objectFit==='cover' && 303*scale+offset>0 && 844*scale+offset<box.height,
+          sunTop: 179 * scale + offset,
+        };
+      });
+      assert.ok(framing, `uncut, unstretched flag at ${width}px`);
+      assert.ok(sunTop > 0, `sun top clearance at ${width}px: ${sunTop.toFixed(2)}px`);
+    }
+  }
+});
+
 test('invitation uses real dates and countdown; public controls and large point totals fit', async (t) => {
   const p = await open(t, { now: '2027-03-17T14:50:59Z', init: 'state.feed.totals={blue:23.5,white:19.5};' });
   await expect(p.locator('#heroTitle')).toContainText('Pinehurst');

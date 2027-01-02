@@ -7,7 +7,7 @@
   <meta name="description" content="The official home of the Hereford Cup — an annual Ryder Cup-style golf tradition.">
   <title>Hereford Cup</title>
   <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="cup-home.css?v=cup-day-links-1">
+  <link rel="stylesheet" href="cup-home.css?v=cup-desktop-1">
   <link rel="stylesheet" href="itinerary-tee-times.css?v=cup-day-links-2">
   <link rel="stylesheet" href="player-access.css?v=pinehurst-weekend-1">
 </head>
@@ -41,6 +41,8 @@
 <main>
 <section id="hero" class="hero" aria-label="Hereford Cup">
   <picture>
+    <source media="(min-width: 971px) and (max-width: 1366px) and (max-resolution: 1dppx)" srcset="assets/pinehurst/sandhills-1200.webp">
+    <source media="(min-width: 971px)" srcset="assets/pinehurst/sandhills.webp">
     <source media="(max-width: 480px)" sizes="100vw" srcset="assets/pinehurst/sandhills-small.webp 960w, assets/pinehurst/sandhills-1200.webp 1200w">
     <img id="heroScene" class="scene" width="2100" height="1064" alt="Illustrated Carolina pines, sand bunkers and a cardinal Hereford flag on the green at sunrise" fetchpriority="high" src="assets/pinehurst/sandhills.webp" srcset="assets/pinehurst/sandhills-small.webp 960w, assets/pinehurst/sandhills-1200.webp 1200w, assets/pinehurst/sandhills.webp 2100w" sizes="(max-width: 687px) 100vw, 71vw">
   </picture>
