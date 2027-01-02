@@ -889,13 +889,19 @@ function submittedHoleTarget(kind, holeNumber, segmentId) {
   return target.row?.id && !unavailableEntries.has(target.row.id) ? target : null;
 }
 
+function isActiveCorrectionCard(target) {
+  // Back and tee-bound Cup cards hide the native workspace without changing matchSelect.
+  return matchSelect.value === target.matchId && (!cupPlay || cupPlay.isOpenNative(target.matchId));
+}
+
 function canEditHole(target) {
+  if (!isActiveCorrectionCard(target)) return false;
   const latest = submittedHoleTarget(target.kind, Number(target.row.hole_number), target.row.segment_id);
   return Boolean(latest && latest.matchId === target.matchId && latest.roundId === target.roundId && latest.row.id === target.row.id);
 }
 
 function onOpenedCard(target) {
-  return Boolean(target && openCorrection?.version === cardVersion && matchSelect.value === target.matchId
+  return Boolean(target && openCorrection?.version === cardVersion && isActiveCorrectionCard(target)
     && openCorrection.target.kind === target.kind && openCorrection.target.row.id === target.row.id);
 }
 
@@ -1079,10 +1085,18 @@ function appendHoleEdit(row, target) {
   button.setAttribute('aria-label', `Edit ${target.label}`);
   button.addEventListener('click', async () => {
     const version = cardVersion;
-    if (!canEditHole(target)) return;
+    // An Edit refresh replaces the squad that a pending Save hole is still updating.
+    // Check again after the lazy import in case the save began while it loaded.
+    const canOpen = () => {
+      if (version !== cardVersion || !button.isConnected || !canEditHole(target)) return false;
+      if (target.kind !== 'texas_scramble_hole' || !pendingScoreWrites) return true;
+      showMessage('Let the current hole finish saving, then tap Edit again.');
+      return false;
+    };
+    if (!canOpen()) return;
     try {
       const { createHoleEditor } = await import('./scorecard-hole-editor.js?v=cup-scoring-1');
-      if (version !== cardVersion || !button.isConnected || !canEditHole(target)) return;
+      if (!canOpen()) return;
       const latest = submittedHoleTarget(target.kind, Number(target.row.hole_number), target.row.segment_id);
       openCorrection = { target: { ...latest, row: { ...latest.row } }, trigger: button, version };
       holeEditor ??= createHoleEditor({
@@ -1095,7 +1109,7 @@ function appendHoleEdit(row, target) {
       });
       holeEditor.open(openCorrection.target, button);
     } catch (error) {
-      if (version === cardVersion) showMessage(`Could not open the submitted hole: ${error.message}`, true);
+      if (canOpen()) showMessage(`Could not open the submitted hole: ${error.message}`, true);
     }
   });
   row.querySelector('.hole-meta').append(button);

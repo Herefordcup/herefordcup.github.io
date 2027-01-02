@@ -47,6 +47,11 @@ async function open(t, s) {
   });
   await page.exposeFunction('read', async (table, fields, filters, single) => {
     s.calls.push(table);
+    if (table === 'tournaments') { assert.deepEqual(filters, { id: edition }); return ok({ ...s.data.tournament, legacy_editions: [] }); }
+    if (table === 'texas_scramble_hole_scores') {
+      await s.beforeHole?.(filters);
+      return ok(s.texasScores.find(row => Object.entries(filters).every(([k,v]) => row[k] === v)) ?? null);
+    }
     if (table === 'tournament_memberships') { assert.equal(filters.tournament_id, edition); return ok(s.data.players); }
     if (table === 'pair_scramble_matches') {
       assert.deepEqual(JSON.parse(filters.roster), [{ user_id: golfer }]); assert.equal(filters.tournament_id, edition); return ok(s.pairs);
@@ -66,9 +71,11 @@ async function open(t, s) {
     if (url.pathname === '/src/cup-side-card.js') return js(sideModule);
     if (url.pathname === '/cup-side-card.css') return route.fulfill({ contentType: 'text/css', body: '/* companion fixture */' });
     if (url.pathname === '/src/supabase.js' && !url.searchParams.has('fixture')) return js(`export * from './supabase.js?fixture';
+      import { correctTeamScoreEntry as correct } from './supabase.js?fixture';
       const data=${JSON.stringify(s.data)}; window.fixtureData=data;
       export const getCurrentSession=async()=>({user:{id:window.testActor ?? data.profile.id}}), requestTournamentMembership=async()=>{},
         loadPlayerData=async()=>data, loadOwnTournamentMemberships=async()=>data.memberships,
+        correctTeamScoreEntry=p=>correct(p,{rpc:window.rpc}),
         selectTexasScrambleCourseTee=(p)=>window.rpc('select_texas_scramble_course_tee',p), submitTexasScrambleHole=p=>window.rpc('submit_texas_scramble_hole',p),
         submitMatchHoleOutcome=p=>window.rpc('submit_match_hole_outcome',p), saveRound=p=>window.rpc('save_round',p),
         generateMatchCommentary=id=>window.rpc('generate_match_commentary',{id});
@@ -161,6 +168,77 @@ test('native Texas uses the assigned squad and preset tee, even before any point
   await back.click(); await expect(page.locator('#cupMatchups')).toBeHidden(); pending.resolve();
   await expect(first.getByRole('button',{name:'Locked'})).toBeDisabled();
   assert.equal(s.writes[0].args.squadId,tx.matches.texas_scramble_squads.id);
+});
+
+async function correctionMatchups(t) {
+  const s = state(), tx = native('texas',110,at('12')), next = ordinary(111,'Afternoon Singles');
+  const squad = tx.matches.texas_scramble_squads, [nine] = next.matches.match_segments;
+  next.matches.starts_at = at('18'); next.matches.format = nine.format = 'singles';
+  next.matches.match_players = nine.match_segment_players = nine.match_segment_players.filter(p => [golfer,rival].includes(p.user_id));
+  squad.texas_scramble_hole_scores = [{ count: 1 }];
+  s.texasScores = [{ id: uuid(710), squad_id: squad.id, hole_number: 1, revision: 3, gross_score: 4, tee_shot_player_id: golfer }];
+  s.data.memberships[0].role = 'admin'; s.data.assignments = s.matches = [tx,next];
+  const page = await open(t,s); await nav(page,'Play');
+  const edit = page.locator(`#teamScorecardRows button[data-edit-hole][data-entry-id="${s.texasScores[0].id}"]`);
+  return { page, s, edit, texas: tx.matches.id, singles: next.matches.id,
+    back: page.locator('[data-cup-back]'), gross: page.getByLabel('Synthetic partner gross') };
+}
+
+for (const failed of [false,true]) test(`Cup Play: a late Texas Edit import ${failed ? 'failure' : 'success'} cannot affect Singles`, async t => {
+  const { page, s, edit, texas, singles, back, gross } = await correctionMatchups(t);
+  // Observe the real click listener's promise. A finished module request alone doesn't mean the handler ran.
+  await page.evaluate(() => {
+    const add = HTMLButtonElement.prototype.addEventListener;
+    HTMLButtonElement.prototype.addEventListener = function(type, listener, options) {
+      if (type !== 'click' || !this.matches('[data-edit-hole]')) return add.call(this,type,listener,options);
+      delete HTMLButtonElement.prototype.addEventListener;
+      add.call(this,type,event => { this.editDone = listener.call(this,event); },options);
+    };
+  });
+  await match(page,texas).click();
+  const trigger = await edit.elementHandle(), release = Promise.withResolvers(), editor = '**/src/scorecard-hole-editor.js?*';
+  const message = page.locator('#saveMessage'), originalMessage = await message.textContent();
+  await page.route(editor, async route => { await release.promise; return failed ? route.abort() : route.fallback(); });
+  try {
+    await Promise.all([page.waitForRequest(editor), edit.click()]);
+    await back.click(); await match(page,singles).click(); await gross.fill('7');
+    await expect(page.locator('#matchSelect')).toHaveValue(texas);
+    await expect(edit).toBeHidden(); assert.equal(await trigger.evaluate(b => b.isConnected), true);
+  } finally { release.resolve(); }
+  assert.equal(await trigger.evaluate(b => b.editDone.then(() => b.isConnected)), true);
+  assert.equal(await page.locator('#holeEditDialog').count(), 0, 'the hidden Texas card must not open over Singles');
+  assert.equal(await message.textContent(), originalMessage);
+  assert.deepEqual(await page.evaluate(() => [window.sideOptions.matchId, window.sideOptions.teeId, window.sideOptions.isCurrent()]), [singles,tee.id,true]);
+  await expect(gross).toHaveValue('7'); await expect(gross).toBeFocused();
+  assert.deepEqual(s.writes, []);
+  if (failed) return;
+  await back.click(); page.once('dialog', d => d.accept()); await match(page,texas).click(); await edit.click();
+  await expect(page.locator('#holeEditDialog')).toBeVisible(); await expect(page.locator('#holeEditGross')).toHaveValue('4');
+  await expect(page.locator('#holeEditDriver')).toHaveValue(golfer); await page.click('#holeEditCancel');
+  await expect(edit).toBeFocused(); assert.deepEqual(s.writes, []);
+});
+
+test('Cup Play: switching to Singles during Texas Edit validation prevents the correction RPC', async t => {
+  const { page, s, edit, texas, singles, back, gross } = await correctionMatchups(t);
+  const release = Promise.withResolvers(), [score] = s.texasScores;
+  let checking;
+  s.beforeHole = filters => { checking = filters; return release.promise; };
+  await match(page,texas).click(); await edit.click();
+  await page.selectOption('#holeEditDriver',partner); await page.fill('#holeEditReason','Checked the drive');
+  const busy = page.locator('#holeEditDialog form[aria-busy="true"]');
+  try {
+    await page.click('#holeEditSave');
+    await expect.poll(() => checking).toEqual({ id: score.id, squad_id: score.squad_id, hole_number: 1 });
+    await expect(busy).toHaveCount(1);
+    // The modal blocks pointer input. Dispatch the real navigation actions while validation is in flight.
+    await back.dispatchEvent('click'); await match(page,singles).dispatchEvent('click');
+    await expect(gross).toBeVisible(); await gross.evaluate(input => { input.value = '6'; input.dispatchEvent(new Event('input',{ bubbles:true })); });
+    await expect(edit).toBeAttached(); await expect(edit).toBeHidden(); await expect(page.locator('#matchSelect')).toHaveValue(texas);
+  } finally { release.resolve(); }
+  await expect(busy).toHaveCount(0);
+  assert.deepEqual(s.writes, []);
+  await page.click('#holeEditCancel'); await expect(gross).toHaveValue('6');
+  assert.deepEqual(await page.evaluate(() => [window.sideOptions.matchId, window.sideOptions.isCurrent()]), [singles,true]);
 });
 
 test('old gross Singles resume their own saved tee and let the organizer handle missing setup; outcomes need no fabricated round',async t=>{

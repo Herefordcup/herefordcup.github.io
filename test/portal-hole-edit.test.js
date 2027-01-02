@@ -306,6 +306,59 @@ test('Play refreshes the exact stale Texas hole in place and preserves a differe
   assert.deepEqual(calls.filter(([op]) => op.startsWith('correct')).map(([,p]) => [p.expectedRevision,p.grossScore]), [[4,4],[5,6]]);
 });
 
+for (const phase of ['pending write', 'delayed receipt', 'refused write']) test(`Play: Texas Edit waits for a ${phase} before refreshing a different hole`, async t => {
+  const data = addScramble(memberCard()), scores = data.scrambleSquads[0].texas_scramble_hole_scores;
+  const save = gate(), loading = phase === 'delayed receipt' ? gate() : null;
+  const { page, calls } = await openPortal(t, { data, hooks: { realEditor: true, async write(method, p) {
+    if (method === 'correctTeamScoreEntry') {
+      assert.deepEqual([p.targetId, p.expectedRevision, scores[0].revision], ['drive', 4, 5]);
+      return { error: { code: 'HC066', message: 'This hole changed.' } };
+    }
+    assert.equal(method, 'submitTexasScrambleHole');
+    const hole = { id: 'second', squad_id: p.squadId, hole_number: p.holeNumber,
+      gross_score: Number(p.grossScore), tee_shot_player_id: p.teeShotPlayerId, revision: 1 };
+    if (phase === 'delayed receipt') scores.push(hole);
+    await save.hold();
+    if (phase === 'refused write') throw new Error('Score refused');
+    if (phase === 'pending write') scores.push(hole);
+    return { hole, finalized: false };
+  } } });
+  await page.selectOption('#matchSelect', 'texas');
+  const first = page.locator(`${edit}[data-entry-id="drive"]`);
+  const rows = page.locator('#teamScorecardRows .team-hole-row'), second = rows.nth(1), third = rows.nth(2);
+  await second.locator('input').fill('3'); await second.locator('select').selectOption('partner');
+  await third.locator('input').fill('7'); await third.locator('select').selectOption('member');
+  // The score can start saving even after Edit was tapped, while its module is loading.
+  if (loading) {
+    await page.route('**/src/scorecard-hole-editor.js?*', async route => { await loading.hold(); await route.fallback(); });
+    await first.click(); await loading.started;
+  }
+  const message = page.locator('#saveMessage');
+  try {
+    await second.getByRole('button', { name: 'Save hole' }).click(); await save.started;
+    if (loading) loading.release(); else await first.click();
+    await page.waitForFunction(() => document.querySelector('#holeEditDialog[open]') || /finish saving/i.test(document.querySelector('#saveMessage').textContent));
+    assert.equal(await page.locator('#holeEditDialog').count(), 0, 'Edit must not replace the card of an in-flight save');
+    await expect(message).toContainText(/finish saving.*edit/i);
+  } finally { loading?.release(); save.release(); }
+  const refused = phase === 'refused write';
+  await expect(message).toContainText(refused ? /Score refused/ : /saved and locked/i);
+  await expect(page.locator('#holeEditDialog')).toHaveCount(0);
+  await first.click(); await page.selectOption('#holeEditDriver', 'partner');
+  await page.fill('#holeEditReason', 'Check first drive');
+  Object.assign(scores[0], { gross_score: 6, revision: 5 });
+  await page.click('#holeEditSave');
+  await expect(page.locator('#holeEditFeedback')).toContainText(/not saved.*reopen/i);
+  await page.click('#holeEditCancel');
+  await expect(rows.first().locator('input')).toHaveValue('6');
+  await expect(page.locator('#holesCompleted')).toHaveText(refused ? '1' : '2');
+  await expect(second.locator('input')).toHaveValue('3'); await expect(second.locator('select')).toHaveValue('partner');
+  assert.equal(await second.locator('input').isDisabled(), !refused);
+  assert.equal(await second.locator('select').isDisabled(), !refused);
+  await expect(third.locator('input')).toHaveValue('7'); await expect(third.locator('select')).toHaveValue('member');
+  assert.deepEqual(calls.map(([op]) => op).filter(op => /^(submit|correct)/.test(op)), ['submitTexasScrambleHole', 'correctTeamScoreEntry']);
+});
+
 for (const offline of [false, true]) test(`Play: cancelling a Texas conflict discards a late ${offline ? 'failure' : 'snapshot'} after a new hole is locked`, async t => {
   const data = addScramble(memberCard()), scores = data.scrambleSquads[0].texas_scramble_hole_scores;
   const delay = gate();
