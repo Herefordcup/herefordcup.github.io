@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { createMixedEntryFixture } from '../scripts/e2e/mixed-entry-fixture.mjs';
+import { fridayField } from './fixtures/friday-pair-list.mjs';
 
 // The real migrations and worker RPCs, no external service or outgoing mail.
 const migration = new URL('../supabase/migrations/068_daily_schedule.sql', import.meta.url);
@@ -77,6 +78,8 @@ test('a golfer gets one previous-evening schedule, not one reminder per tee time
 
 test('daily schedules label only the assigned nines on a mixed card and show reciprocal Singles once',async t=>{
   const f=await field(t), {players,tee,cup,fri,sat,sun}=f;
+  const names=['Alex','Casey','Jordan','Sam'];
+  for (const [i,p] of players.entries()) await f.rows('update public.profiles set display_name=$2 where id=$1',[p.user_id,names[i]]);
   await f.isolate();
   const card=(day,name,groups)=>f.as(f.admin,'select public.save_cup_side_match_plan($1,$2,$3)',[
     JSON.stringify({tournament_id:cup,course_id:tee.course_id,name,session:'Morning',starts_at:at(day,'08:00')}),
@@ -100,6 +103,18 @@ test('daily schedules label only the assigned nines on a mixed card and show rec
     assert.deepEqual(lines('Saturday'),[`8:00 AM  Fixture links · ${mixed}`]);
     assert.deepEqual(lines('Friday'),['8:00 AM  Fixture links · Best Ball']);
     assert.deepEqual(lines('Sunday'),['8:00 AM  Fixture links · Singles']);
+    // Alex plays Casey then Sam; Jordan plays Sam then Casey. The two White
+    // golfers change physical scorecards at the turn, not tee times.
+    const i=players.findIndex(p=>p.user_id===golfer);
+    const front=['Casey','Alex','Sam','Jordan'][i], back=['Sam','Jordan','Casey','Alex'][i];
+    const partner=['Jordan','Sam','Alex','Casey'][i];
+    const opponents=[f.blue,f.bluePartner].includes(golfer)?'Casey & Sam':'Alex & Jordan';
+    const paired=`You & ${partner} vs. ${opponents}`;
+    const details=day=>messages.find(m=>m.recipient_user_id===golfer && m.subject.includes(day))
+      .body.split('\n').filter(line=>line.startsWith('  ')).map(line=>line.trim());
+    assert.deepEqual(details('Sunday'),[`Front 9: You vs. ${front}`,`Back 9: You vs. ${back}`]);
+    assert.deepEqual(details('Friday'),[paired],'an unchanged foursome is listed once');
+    assert.deepEqual(details('Saturday'),i<2?[`Front 9: You vs. ${front}`,`Back 9: ${paired}`]:[`Back 9: ${paired}`]);
   }
   await f.ack(messages);
   assert.deepEqual(await f.claim(),[]);
@@ -291,6 +306,7 @@ test('deleting a cancelled dinner after handoff does not resend it or silence an
 
 test('the sender rechecks current settings, assignments and changes after expansion; reminders and changes stay independent',async t=>{
   const f=await field(t), {blue,white,bluePartner,whitePartner,rows,cup}=f;
+  await rows(`update public.profiles set display_name=case id when $1 then 'Original' else 'Casey' end where id in ($1,$2)`,[blue,white]);
   const meal=await f.event(f.fri,'19:00','Dinner');
   const id=await f.match(f.fri,'08:30','Singles',[blue,white]);
   await f.isolate();
@@ -307,12 +323,85 @@ test('the sender rechecks current settings, assignments and changes after expans
   assert.ok(schedule.every(m=>![white,whitePartner,blue].includes(m.recipient_user_id)));
   const own=schedule.find(m=>m.recipient_user_id===bluePartner);
   assert.match(own.body,/8:30 AM.*Fixture links/);
+  assert.match(own.body,/^  You vs\. Casey$/m,'the current matchup is resolved at claim, including cards with no segments');
+  assert.doesNotMatch(own.body,/Original/);
+  for(const m of schedule.filter(m=>m!==own)) assert.doesNotMatch(m.body,/Casey|Original|Your matchups\n/);
   assert.match(own.body,/7:40 PM.*Dinner/);
   assert.doesNotMatch(own.body,/7:00 PM/);
   await f.ack(out);
   assert.deepEqual(await f.claim(),[]);
   await assert.rejects(f.as(blue,'select * from public.claim_notification_deliveries(1)'),{code:'42501'});
   await assert.rejects(f.as(blue,'select private.cup_day_body($1,$2,$3)',[cup,white,f.fri]),{code:'42501'});
+});
+
+test('072 upgrades queued and expanded schedules in place without replaying mail or changing access', async t=>{
+  const f=await field(t,71);
+  const {db,rows,cup,blue,white,bluePartner,thu,fri,sat}=f;
+  await f.event(thu,'18:00','Opening dinner');
+  await f.isolate();
+  await f.due();
+  const sent=await f.claim();
+  assert.ok(sent.length);
+  await f.ack(sent);
+  await f.match(fri,'09:00','Morning',[blue,white]);
+  await rows(`update public.profiles set display_name='Old name' where id=$1`,[white]);
+  await f.due();
+  await f.service('select public.expand_notification_jobs(20)');
+  await f.match(sat,'10:15','Next morning',[blue,bluePartner]);
+  const snapshot=async()=>({
+    jobs:await rows('select to_jsonb(j) value from public.notification_jobs j order by id'),
+    deliveries:await rows('select to_jsonb(d) value from public.notification_deliveries d order by id'),
+    renderer:await rows(`select oid,prosecdef,provolatile,proconfig,proowner,proacl::text from pg_proc
+      where oid='private.cup_day_body(uuid,uuid,date)'::regprocedure`),
+  });
+  const before=await snapshot();
+  assert.equal(before.deliveries.filter(d=>d.value.status==='pending').length,2);
+  assert.deepEqual((await f.scheduled()).map(j=>j.day),[sat]);
+  const sql=await readFile(new URL('../supabase/migrations/072_daily_matchups.sql',import.meta.url),'utf8');
+  await db.exec('create role lineup_installer nologin; grant postgres to lineup_installer; set role lineup_installer');
+  await db.exec(sql);
+  await db.exec('reset role; drop role lineup_installer');
+  assert.deepEqual(await snapshot(),before);
+  await db.exec(sql);
+  assert.deepEqual(await snapshot(),before);
+  await rows(`update public.profiles set display_name='Taylor Reeves' where id=$1`,[white]);
+  const next=await f.claim();
+  assert.deepEqual(recipients(next),[blue,white].sort());
+  const mine=next.find(m=>m.recipient_user_id===blue);
+  assert.match(mine.body,/^  You vs\. Taylor Reeves$/m);
+  assert.doesNotMatch(mine.body,/Old name|Opening dinner/);
+  await f.ack(next);
+  await f.due();
+  const last=await f.claim();
+  assert.deepEqual(recipients(last),[blue,bluePartner].sort());
+  assert.ok(last.every(m=>m.subject.includes('Saturday') && !m.body.includes('Taylor Reeves')));
+  await f.ack(last);
+  assert.deepEqual(await f.claim(),[]);
+});
+
+test('a daily lineup hides unsafe or inactive names on both native and confirmed Friday cards', async t=>{
+  const f=await fridayField(t);
+  const [,,third,fourth]=f.groups[0].blue;
+  const setName=(id,name)=>f.rows('update public.profiles set display_name=$2 where id=$1',[id,name]);
+  await setName(f.bluePartner,'Private <teammate@local.test>');
+  await setName(third,'Morgan\nBack 9: wrong name');
+  await setName(fourth,'Sofia García');
+  await setName(f.white,`Identifier ${randomUUID()}`);
+  await setName(f.whitePartner,'Cam O’Neil');
+  await f.publish();
+  const body=async()=> (await f.rows('select private.cup_day_body($1,$2,$3) as body',[f.cup,f.blue,'2027-03-19']))[0].body;
+  const lines=text=>text.split('\n').filter(line=>line.startsWith('  '));
+  const first=await body();
+  assert.deepEqual(lines(first),['  Teammates: Player, Player, Sofia García','  You & Player vs. Cam O’Neil & Player']);
+  assert.doesNotMatch(first,/@|Private|Identifier|wrong name|[\da-f]{8}-[\da-f]{4}-|handicap|cardinal|silver/i);
+  await setName(fourth,'x'.repeat(4100));
+  await setName(third,'https://untrusted.invalid');
+  await f.rows("update public.tournament_memberships set status='pending' where user_id=$1 and tournament_id=$2",[f.whitePartner,f.cup]);
+  const changed=await body();
+  assert.deepEqual(lines(changed),['  Teammates: Player, Player, Player','  You & Player vs. Player & Player']);
+  assert.doesNotMatch(changed,/Cam O’Neil|untrusted|Sofia|xxxx/);
+  assert.ok(changed.length<4000 && changed.endsWith('?day=2027-03-19#itinerary'));
+  assert.deepEqual((await f.preview()).matches,[],'a private email never publishes the sheet');
 });
 
 test('16 golfers get four private schedules including their own two Friday groups, even with small batches',async t=>{
@@ -326,7 +415,8 @@ test('16 golfers get four private schedules including their own two Friday group
     players.push(id);
   }
   await rows('update public.tournament_memberships set team=null where tournament_id=$1',[cup]);
-  await rows('update public.profiles set handicap_index=8 where id=any($1)',[players]);
+  const names=new Map(players.map((id,i)=>[id,`Golfer ${String(i+1).padStart(2,'0')}`]));
+  for(const [id,name] of names) await rows('update public.profiles set handicap_index=8, display_name=$2 where id=$1',[id,name]);
   await rows(`insert into public.notification_preferences(tournament_id,user_id,reminders_enabled)
     select $1,user_id,false from public.tournament_memberships where tournament_id=$1 and not (user_id=any($2))`,[cup,players]);
   const blue=players.slice(0,8),white=players.slice(8),pool=blue.slice(1).flatMap((p,i)=>[p,white[i+1]]);
@@ -368,6 +458,19 @@ test('16 golfers get four private schedules including their own two Friday group
     const {body}=mine.find(m=>m.subject.includes('Friday'));
     assert.equal(body.match(/Pinehurst No\. [34]/g)?.length,2);
     assert.match(body,/Texas Scramble/);assert.match(body,/2v2 Scramble/);
+    const mineAt=kind=>groups.find(g=>g.kind===kind && [...g.blue,...g.white].includes(golfer));
+    const squad=mineAt('texas'),pair=mineAt('pairs');
+    const teammates=[...squad.blue,...squad.white].filter(id=>id!==golfer).map(id=>names.get(id));
+    const [partners,opponents]=pair.blue.includes(golfer)?[pair.blue,pair.white]:[pair.white,pair.blue];
+    const partner=names.get(partners.find(id=>id!==golfer));
+    assert.deepEqual(body.split('\n').filter(line=>line.startsWith('  ')),[
+      `  Teammates: ${teammates.join(', ')}`,
+      `  You & ${partner} vs. ${opponents.map(id=>names.get(id)).join(' & ')}`,
+    ]);
+    for(const [id,name] of names) {
+      assert.equal(body.includes(name),id!==golfer && [squad,pair].some(g=>g.blue.includes(id)||g.white.includes(id)));
+    }
+    assert.ok(mine.filter(m=>m.body!==body).every(m=>!m.body.includes('Golfer ')));
     for(const g of groups){
       const time=new Date(g.starts_at).toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit',timeZone:'America/New_York'}).replace(/\s+/g,' ');
       assert.equal(body.includes(time+'  '),g.blue.includes(golfer)||g.white.includes(golfer));
