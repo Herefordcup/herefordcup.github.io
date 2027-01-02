@@ -32,7 +32,7 @@ test('public and administrator interfaces label the teams Blue and White', () =>
 test('public Blue team shield uses MIT dark blue', () => {
   const index = read('index.html');
   const styles = read('cup-home.css');
-  assert.match(index, /cup-home\.css\?v=cup-day-links-1/i);
+  assert.match(index, /cup-home\.css\?v=cup-desktop-1"/i);
   assert.match(styles, /--team-blue:\s*#002896/i);
   assert.match(styles, /\.team-cardinal \.team-code\s*\{[^}]*background:\s*var\(--team-blue\)/i);
 });

@@ -558,20 +558,37 @@ footer em,
 .days .day-label { white-space: nowrap; }
 #courseNote { max-width: 24ch; }
 #hero .longTitle { max-width: 48%; white-space: normal; font-size: clamp(30px, 4.2cqw, 72px); }
-@container page (min-width:1630px) {
-  .hero { min-height: 560px; }
-  .scene { width: 65%; object-position: 62% 66%; }
-  .day .scene { width: 56%; object-position: 60% 68%; }
-  .day .hero { min-height: 365px; }
-}
-@container page (min-width:2000px) {
-  .scene {
-    width: calc(50% + 300px);
-    object-fit: fill;
-    mask-image: linear-gradient(95deg, transparent 1%, #0001 16%, #000 42%, #000 92%, transparent);
+/* Continue just the left stand of pines under the copy. The foreground and
+   this crop share the same desktop image, not a second landscape download.
+   At 220% the crop ends before the sun and flag. Phones keep the original scene. */
+@media (min-width: 971px) {
+  .hero::before {
+    content: '';
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: 54%;
+    z-index: -2;
+    background: url('assets/pinehurst/sandhills.webp') left 63% / 220% auto no-repeat;
+    mask-image: linear-gradient(to right, #000b calc(var(--lateral) - 390px), #0002 var(--lateral), transparent);
   }
-  .hero { max-width: 2000px; margin: auto; }
-  .day .scene { width: 52%; }
+  .scene {
+    width: min(72%, 50% + 320px);
+    object-position: 62% 50%;
+    mask-image: linear-gradient(96deg, transparent 6%, #0002 17%, #000 44%);
+  }
+  .day .scene { width: 54%; object-position: 60% 50%; }
+}
+@media (min-width: 971px) and (max-width: 1366px) and (max-resolution: 1dppx) {
+  .hero::before { background-image: url('assets/pinehurst/sandhills-1200.webp'); }
+}
+@container page (min-width:1630px) {
+  /* Give the pin room on ultrawides instead of squeezing the sun into an oval. */
+  .hero { min-height: max(560px, 20.5cqw); }
+  .day .hero { min-height: max(365px, 18.8cqw); }
+}
+@container page (min-width:2600px) {
+  /* Keep the sun in frame where the invitation switches from 560px to 20.5cqw. */
+  .scene { object-position: 62% 48%; }
 }
 @container page (max-width:1140px) {
   #site { --edge: 5cqw; }
